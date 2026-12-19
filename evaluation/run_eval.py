@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from agents.graph import build_agent_graph, run_agent
 from baseline.prompts import build_prompt as baseline_build_prompt
 from baseline.rag_pipeline import RAGPipeline as BaselineRAG
 from core.config import get_settings
@@ -19,14 +20,15 @@ from evaluation.benchmark import BENCHMARK_PATH, load_benchmark
 from evaluation.metrics import evaluate_question
 from generation.llm import extract_text
 from generation.prompts import build_prompt as new_build_prompt
-from generation.rag_pipeline import RAGPipeline as NewRAG
+from generation.rag_pipeline import RAGPipeline as NewRAG, build_retrieval_strategy
 from retrieval.bm25 import build_bm25_index
 from retrieval.fusion import reciprocal_rank_fusion
 from retrieval.reranker import CrossEncoderReranker
 from retrieval.retriever import retrieve_relevant_chunks
 
 RESULTS_DIR = Path("evaluation/results")
-ALL_CONFIGS = ("baseline", "new_vector", "bm25", "hybrid_rrf", "hybrid_rerank")
+ALL_CONFIGS = ("baseline", "new_vector", "bm25", "hybrid_rrf", "hybrid_rerank", "agentic")
+PHASE3_CONFIGS = ("baseline", "new_vector", "bm25", "hybrid_rrf", "hybrid_rerank")
 _TRANSIENT = ("429", "500", "502", "503", "504", "resource_exhausted", "unavailable", "deadline_exceeded", "timeout")
 
 
@@ -138,7 +140,7 @@ def run_evaluation(config: str, split: str, top_k: int, limit: int | None = None
     pool_size, rrf_k, reranker_model = s.retrieval_pool_size, s.rrf_k, s.reranker_model
     pdf_paths = [c.path for c in corpus]
     filenames = [c.filename for c in corpus]
-    bm25_index = reranker = None
+    bm25_index = reranker = agent_graph = None
 
     if config == "baseline":
         pipe = BaselineRAG()
@@ -149,11 +151,22 @@ def run_evaluation(config: str, split: str, top_k: int, limit: int | None = None
             pipe.load_vectorstore()
         else:
             pipe.process_pdfs(pdf_paths, filenames=filenames)
-        if config in ("bm25", "hybrid_rrf", "hybrid_rerank"):
+        if config in ("bm25", "hybrid_rrf", "hybrid_rerank") or (config == "agentic" and s.agent_retrieval_mode in ("bm25", "hybrid", "hybrid_rerank")):
             bm25_index = build_bm25_index(pipe.chunks)
-        if config == "hybrid_rerank":
+        if config == "hybrid_rerank" or (config == "agentic" and s.agent_retrieval_mode == "hybrid_rerank"):
             reranker = CrossEncoderReranker(reranker_model)
             reranker._get_model()  # warm up once before timing queries
+        if config == "agentic":
+            retrieve_fn = build_retrieval_strategy(
+                mode=s.agent_retrieval_mode,
+                embedding_model=pipe.embedding_model,
+                index=pipe.index,
+                chunks=pipe.chunks,
+                settings=s,
+                bm25_index=bm25_index,
+                reranker=reranker,
+            )
+            agent_graph = build_agent_graph(llm=pipe.llm, retrieve_fn=retrieve_fn, settings=s)
 
     cache_path = RESULTS_DIR / f"cache_{config}.json"
     cache: dict[str, dict] = {} if retrieval_only else (json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {})
@@ -163,6 +176,31 @@ def run_evaluation(config: str, split: str, top_k: int, limit: int | None = None
         cached = None if retrieval_only else cache.get(item.id)
         if cached and not cached.get("error"):
             out = cached
+        elif config == "agentic":
+            try:
+                resp = run_agent(item.question, thread_id=f"eval_{item.id}", graph=agent_graph)
+                out = {
+                    "answer": resp.answer,
+                    "retrieved_chunks": [rc.chunk.text for rc in resp.sources],
+                    "distances": [round(rc.score, 4) for rc in resp.sources],
+                    "dense_ms": 0.0, "bm25_ms": 0.0, "fusion_ms": 0.0, "rerank_ms": 0.0,
+                    "retrieval_ms": 0.0, "generation_ms": 0.0, "total_ms": resp.latency_ms or 0.0,
+                    "input_tokens": None, "output_tokens": None, "error": "",
+                    "attempts": resp.attempts, "llm_calls": resp.llm_calls,
+                    "agent_abstained": resp.abstained, "standalone_query": resp.standalone_query,
+                    "trace": resp.trace,
+                }
+            except Exception as exc:
+                out = {
+                    "answer": "", "retrieved_chunks": [], "distances": [],
+                    "dense_ms": 0.0, "bm25_ms": 0.0, "fusion_ms": 0.0, "rerank_ms": 0.0,
+                    "retrieval_ms": 0.0, "generation_ms": 0.0, "total_ms": 0.0,
+                    "input_tokens": None, "output_tokens": None, "error": str(exc),
+                    "attempts": None, "llm_calls": None, "agent_abstained": None,
+                    "standalone_query": None, "trace": [],
+                }
+            cache[item.id] = out
+            cache_path.write_text(json.dumps(cache, indent=2, ensure_ascii=False), encoding="utf-8")
         else:
             out = _eval_single(config, pipe, bm25_index, reranker, item.question, top_k, pool_size, rrf_k, retrieval_only)
             if not retrieval_only:
@@ -178,6 +216,11 @@ def run_evaluation(config: str, split: str, top_k: int, limit: int | None = None
             "id": item.id, "category": item.category, "split": item.split,
             "question": item.question, "reference_answer": item.reference_answer, "answer": out["answer"],
             **m,
+            "agent_abstained": out.get("agent_abstained"),
+            "attempts": out.get("attempts"),
+            "llm_calls": out.get("llm_calls"),
+            "standalone_query": out.get("standalone_query"),
+            "trace_json": json.dumps(out.get("trace", []), ensure_ascii=False) if config == "agentic" else "",
             "dense_ms": out.get("dense_ms", 0.0), "bm25_ms": out.get("bm25_ms", 0.0),
             "fusion_ms": out.get("fusion_ms", 0.0), "rerank_ms": out.get("rerank_ms", 0.0),
             "retrieval_ms": out["retrieval_ms"], "generation_ms": out["generation_ms"], "total_ms": out["total_ms"],
@@ -250,7 +293,7 @@ def generate_report() -> None:
         errs = int((df["error"].fillna("") != "").sum())
         lines.append(f"| `{name}` | {lat.mean():.1f} (n={len(lat)}) | {lat.median():.1f} (n={len(lat)}) | {lat.quantile(0.95):.1f} (n={len(lat)}) | {lat.max():.1f} (n={len(lat)}) | {errs} (n={len(df)}) |")
 
-    ablation_dfs = [(cfg, _load_ablation_df(cfg)) for cfg in ALL_CONFIGS]
+    ablation_dfs = [(cfg, _load_ablation_df(cfg)) for cfg in PHASE3_CONFIGS]
     ablation_dfs = [(cfg, df) for cfg, df in ablation_dfs if df is not None]
     if len(ablation_dfs) > 2:
         lines += ["", "## Phase 3 Retrieval Ablation (Dev Split)", "", "| Config | Hit@1 | Hit@3 | Hit@5 | Recall@3 | MRR | Ret Mean (ms) | Ret p50 | Ret p95 | Ret Max |", "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |"]
@@ -264,6 +307,36 @@ def generate_report() -> None:
         for cfg, ids in failed_map.items():
             lines.append(f"- `{cfg}`: {', '.join(ids) if ids else 'none'}")
             print(f"Failed Hit@1 ({cfg}): {', '.join(ids) if ids else 'none'}")
+
+    agentic_path = RESULTS_DIR / "agentic_dev.csv"
+    if agentic_path.exists():
+        ag_df = pd.read_csv(agentic_path)
+        lines += [
+            "", "## Phase 4 Agentic (Dev Split)", "",
+            "| Config | Hit@1 | Hit@3 | Hit@5 | Recall@3 | MRR | Abstain (unans, heuristic) | Abstain (unans, agent) | Clarify (ambig, heuristic) | Mean Attempts | Mean LLM Calls | Total Mean / p50 / p95 / Max (ms) | Errors |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        ]
+        for cfg_name, df in [("new_vector", new_df), ("agentic", ag_df)]:
+            rm = [_fmt_metric(df[c]) for c in ("hit_1", "hit_3", "hit_5", "recall_3", "mrr")]
+            unans = df[df["category"] == "unanswerable"]
+            ambig = df[df["category"] == "ambiguous"]
+            ab_h = _fmt_bool(unans["abstained"])
+            ab_a = _fmt_bool(unans["agent_abstained"]) if "agent_abstained" in df.columns else "N/A (n=0)"
+            cl_h = _fmt_bool(ambig["clarification_requested"])
+            att = f"{df['attempts'].dropna().mean():.2f}" if "attempts" in df.columns and len(df["attempts"].dropna()) else "0.00"
+            calls = f"{df['llm_calls'].dropna().mean():.2f}" if "llm_calls" in df.columns and len(df["llm_calls"].dropna()) else "1.00"
+            lat = df["total_ms"].dropna()
+            errs = int((df["error"].fillna("") != "").sum())
+            lat_s = f"{lat.mean():.1f} / {lat.median():.1f} / {lat.quantile(0.95):.1f} / {lat.max():.1f} (n={len(lat)})"
+            lines.append(f"| `{cfg_name}` | " + " | ".join(rm) + f" | {ab_h} | {ab_a} | {cl_h} | {att} | {calls} | {lat_s} | {errs} (n={len(df)}) |")
+
+        manual_ag_path = RESULTS_DIR / "manual_check_agentic.csv"
+        if not manual_ag_path.exists():
+            sample_ids = random.Random(42).sample(list(base_df["id"]), min(10, len(base_df)))
+            manual_ag = ag_df[ag_df["id"].isin(sample_ids)][["question", "reference_answer", "answer"]].rename(columns={"answer": "agentic_answer"}).copy()
+            manual_ag["correctness"] = ""
+            manual_ag.to_csv(manual_ag_path, index=False)
+            print(f"Wrote 10-question agentic manual check -> {manual_ag_path}")
 
     manual_path = RESULTS_DIR / "manual_check.csv"
     lines += ["", "## Manual Check"]
@@ -284,7 +357,7 @@ def generate_report() -> None:
         "- **(c) Exploratory multi-doc slice:** `multi_doc` has only 3 dev items (5 total across dev + test) and is exploratory only.",
         "- **(d) Heuristic behavioral rates:** Abstention (`unanswerable`, `n=4`) and clarification (`ambiguous`, `n=4`) rates are keyword heuristics on very small samples.",
         "- **(e) Fixed settings & split scope:** Retrieval settings (`pool_size=20`, `rrf_k=60`, `top_k=5`) were fixed in advance without tuning on dev. Only the `dev` split (`n=23`) was evaluated here; the held-out `test` split has not been run.",
-        "- **(f) No winner claimed:** No conclusion about a best configuration should be drawn from dev alone.",
+        "- **(f) No winner claimed:** Results are dev-only (`n` is small); answer quality is not measured here (RAGAS comes in Phase 5). No conclusion about which configuration is better should be drawn from dev alone.",
     ]
 
     report_path = RESULTS_DIR / "baseline_report.md"
