@@ -1,74 +1,17 @@
-import faiss
-import numpy as np
-import pickle
+"""Compatibility shim for utils.vector_store."""
 
+from retrieval.vector_store import (
+    create_faiss_index,
+    load_chunks,
+    load_faiss_index,
+    save_chunks,
+    save_faiss_index,
+)
 
-def create_faiss_index(embeddings):
-
-    embeddings = np.array(
-        embeddings
-    ).astype(
-        "float32"
-    )
-
-    dimension = embeddings.shape[1]
-
-    index = faiss.IndexFlatL2(
-        dimension
-    )
-
-    index.add(
-        embeddings
-    )
-
-    return index
-
-
-def save_faiss_index(
-        index,
-        path
-):
-
-    faiss.write_index(
-        index,
-        path
-    )
-
-
-def load_faiss_index(
-        path
-):
-
-    return faiss.read_index(
-        path
-    )
-
-
-def save_chunks(
-        chunks,
-        path
-):
-
-    with open(
-        path,
-        "wb"
-    ) as f:
-
-        pickle.dump(
-            chunks,
-            f
-        )
-
-
-def load_chunks(
-        path
-):
-
-    with open(
-        path,
-        "rb"
-    ) as f:
-
-        return pickle.load(
-            f
-        )
+__all__ = [
+    "create_faiss_index",
+    "load_chunks",
+    "load_faiss_index",
+    "save_chunks",
+    "save_faiss_index",
+]

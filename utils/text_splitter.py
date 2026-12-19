@@ -1,13 +1,5 @@
-from langchain_text_splitters import RecursiveCharacterTextSplitter
+"""Compatibility shim for utils.text_splitter."""
 
+from ingestion.text_splitter import split_text
 
-def split_text(text):
-    splitter = RecursiveCharacterTextSplitter(
-        chunk_size=1000,
-        chunk_overlap=200,
-        length_function=len
-    )
-
-    chunks = splitter.split_text(text)
-
-    return chunks
+__all__ = ["split_text"]

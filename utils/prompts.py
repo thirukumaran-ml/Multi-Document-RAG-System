@@ -1,20 +1,5 @@
-def build_prompt(context, question):
+"""Compatibility shim for utils.prompts."""
 
-    prompt = f"""
-You are a helpful AI assistant.
+from generation.prompts import build_prompt
 
-Answer ONLY using the information provided in the context.
-
-If the answer is not available in the context, say:
-"I could not find the answer in the provided document."
-
-Context:
-{context}
-
-Question:
-{question}
-
-Answer:
-"""
-
-    return prompt
+__all__ = ["build_prompt"]

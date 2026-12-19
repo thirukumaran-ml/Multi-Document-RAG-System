@@ -1,13 +1,5 @@
-from sentence_transformers import SentenceTransformer
+"""Compatibility shim for utils.embeddings."""
 
+from retrieval.embeddings import load_embedding_model
 
-def load_embedding_model():
-    """
-    Load embedding model.
-    """
-
-    model = SentenceTransformer(
-        "sentence-transformers/all-MiniLM-L6-v2"
-    )
-
-    return model
+__all__ = ["load_embedding_model"]

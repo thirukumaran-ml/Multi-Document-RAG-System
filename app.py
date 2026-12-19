@@ -9,7 +9,7 @@ try:
 except Exception:
     pass
 
-from utils.rag_pipeline import RAGPipeline
+from generation.rag_pipeline import RAGPipeline
 
 
 # ==========================================
