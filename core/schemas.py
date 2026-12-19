@@ -1,5 +1,7 @@
 """Pydantic data schemas for chunks, retrieval results, queries, and answers."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from core.config import get_settings
@@ -53,11 +55,12 @@ class Chunk(BaseModel):
 
 
 class RetrievedChunk(BaseModel):
-    """A retrieved chunk paired with its similarity score and 1-based rank."""
+    """A retrieved chunk paired with its similarity score, score type, and 1-based rank."""
 
     chunk: Chunk
     score: float
     rank: int = Field(ge=1)
+    score_type: Literal["distance", "bm25", "rrf", "rerank"] | None = None
 
 
 class QueryRequest(BaseModel):

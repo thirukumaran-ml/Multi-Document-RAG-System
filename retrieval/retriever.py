@@ -33,6 +33,7 @@ def retrieve_relevant_chunks(
                 chunk=chunks[idx],
                 score=float(dist),
                 rank=rank,
+                score_type="distance",
             )
         )
 

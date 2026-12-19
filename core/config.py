@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -27,6 +28,17 @@ class Settings(BaseSettings):
     chunk_overlap: int = Field(default=200, ge=0, alias="CHUNK_OVERLAP")
     top_k: int = Field(default=5, ge=1, alias="TOP_K")
     max_query_length: int = Field(default=2000, ge=1, alias="MAX_QUERY_LENGTH")
+
+    retrieval_mode: Literal["vector", "bm25", "hybrid", "hybrid_rerank"] = Field(
+        default="vector",
+        alias="RETRIEVAL_MODE",
+    )
+    retrieval_pool_size: int = Field(default=20, ge=1, alias="RETRIEVAL_POOL_SIZE")
+    rrf_k: int = Field(default=60, ge=1, alias="RRF_K")
+    reranker_model: str = Field(
+        default="cross-encoder/ms-marco-MiniLM-L-6-v2",
+        alias="RERANKER_MODEL",
+    )
 
     vectorstore_dir: str = Field(default="vectorstore", alias="VECTORSTORE_DIR")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
