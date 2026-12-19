@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     chunk_size: int = Field(default=1000, ge=1, alias="CHUNK_SIZE")
     chunk_overlap: int = Field(default=200, ge=0, alias="CHUNK_OVERLAP")
     top_k: int = Field(default=5, ge=1, alias="TOP_K")
+    max_query_length: int = Field(default=2000, ge=1, alias="MAX_QUERY_LENGTH")
 
     vectorstore_dir: str = Field(default="vectorstore", alias="VECTORSTORE_DIR")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
