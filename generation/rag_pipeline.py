@@ -4,7 +4,7 @@ from ingestion.pdf_loader import extract_text_from_pdf
 from ingestion.text_splitter import split_text
 from retrieval.embeddings import load_embedding_model
 from retrieval.retriever import retrieve_relevant_chunks
-from generation.llm import load_llm
+from generation.llm import extract_text, load_llm
 from generation.prompts import build_prompt
 
 from retrieval.vector_store import (
@@ -133,7 +133,7 @@ class RAGPipeline:
                 prompt
             )
 
-            answer = response.content
+            answer = extract_text(response.content)
 
         except Exception as e:
 
