@@ -484,3 +484,38 @@ On branch `agentic-rag-upgrade`, the project foundation was refactored while pre
 2. Owner decides whether to create benchmark `v2` (~15 harder questions).
 3. Run the frozen `test` split once for `baseline` and `new_vector` only when requested by the owner.
 4. **Phase 3 Ablation Plan:** Evaluate (a) `baseline`, (b) `new_vector` (vector-only), (c) BM25-only, (d) hybrid + Reciprocal Rank Fusion (RRF), and (e) hybrid + RRF + cross-encoder rerank using `evaluation/run_eval.py`.
+
+---
+
+## 16. Phase 3: Advanced Retrieval (BM25, Hybrid + RRF, Cross-Encoder Rerank)
+
+### What Was Built
+- **Dependency:** Added pinned `rank-bm25==0.2.2` to `requirements.txt`.
+- **BM25 (`retrieval/bm25.py`):** Deterministic regex tokenizer (lowercase, `\w+`, drops length-1 tokens) and in-memory `BM25Index` built from `chunks.json` (no extra disk persistence).
+- **RRF Fusion (`retrieval/fusion.py`):** `reciprocal_rank_fusion` (`sum(1/(k + rank))`) merging duplicate `chunk_id`s with deterministic tie-breaking (higher score, better best-rank, smaller `chunk_id`), plus `hybrid_retrieve`.
+- **Cross-Encoder Reranker (`retrieval/reranker.py`):** Lazy-loaded CPU `CrossEncoder` (`cross-encoder/ms-marco-MiniLM-L-6-v2`), logs load time once, injectable for tests, raises `RAGError` on load failure (no silent fallback).
+- **Config, Pipeline & UI:** Added `RETRIEVAL_MODE` (`vector` default), `RETRIEVAL_POOL_SIZE` (`20`), `RRF_K` (`60`), and `RERANKER_MODEL` in `core/config.py`; added `score_type` (`distance | bm25 | rrf | rerank`) on `RetrievedChunk` in `core/schemas.py`; added `build_retrieval_strategy` in `generation/rag_pipeline.py`; updated score labels in `app.py`.
+- **Eval & Tests:** Extended `evaluation/run_eval.py` with `bm25`, `hybrid_rrf`, `hybrid_rerank`, and `--retrieval-only`; added mock-only `tests/test_retrieval_advanced.py`.
+
+### Fixed Settings (Set Before Viewing Dev Results)
+- Candidate pool `N = 20` per retriever, RRF `k = 60`, final `top_k = 5`. Not tuned on dev results.
+- *(Exploratory idea for later: test alternative pool sizes `N` or tuned `rrf_k` only on a larger benchmark.)*
+
+### Phase 3 Dev Retrieval Ablation (`evaluation/results/baseline_report.md`)
+
+| Config | Hit@1 | Hit@3 | Hit@5 | Recall@3 | MRR | Ret Mean (ms) | Ret p50 | Ret p95 | Ret Max |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `baseline` | 0.600 (n=15) | 0.933 (n=15) | 1.000 (n=15) | 0.856 (n=15) | 0.750 (n=15) | 27.3 (n=23) | 27.5 | 36.3 | 36.6 |
+| `new_vector` | 0.733 (n=15) | 0.867 (n=15) | 1.000 (n=15) | 0.789 (n=15) | 0.822 (n=15) | 36.8 (n=23) | 30.4 | 42.9 | 161.2 |
+| `bm25` | 0.867 (n=15) | 0.867 (n=15) | 0.867 (n=15) | 0.833 (n=15) | 0.867 (n=15) | 0.7 (n=23) | 0.5 | 1.6 | 1.8 |
+| `hybrid_rrf` | 0.733 (n=15) | 0.867 (n=15) | 0.867 (n=15) | 0.833 (n=15) | 0.800 (n=15) | 17.4 (n=23) | 16.8 | 22.6 | 35.0 |
+| `hybrid_rerank` | 0.800 (n=15) | 0.800 (n=15) | 1.000 (n=15) | 0.756 (n=15) | 0.843 (n=15) | 1334.8 (n=23) | 1377.0 | 1717.5 | 1812.8 |
+
+### Open Caveats
+- Small evidence-scored dev sample (`n=15`): differences of 1–2 questions are within noise.
+- `Hit@5` is saturated on this benchmark; no best configuration is claimed from dev alone.
+- Held-out `test` split has **not** been run.
+
+### Next Steps
+1. Owner decides when to run the frozen `test` split once across all configs together (no selecting a "best" config from test results).
+2. Begin **Phase 4 (LangGraph agentic workflow)**.
