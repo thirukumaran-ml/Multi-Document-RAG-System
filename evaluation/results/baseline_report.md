@@ -27,13 +27,30 @@
 | `baseline` | 2902.6 (n=23) | 983.1 (n=23) | 1466.7 (n=23) | 45606.5 (n=23) | 0 (n=23) |
 | `new_vector` | 3216.0 (n=23) | 1184.2 (n=23) | 10438.7 (n=23) | 29105.3 (n=23) | 0 (n=23) |
 
+## Phase 3 Retrieval Ablation (Dev Split)
+
+| Config | Hit@1 | Hit@3 | Hit@5 | Recall@3 | MRR | Ret Mean (ms) | Ret p50 | Ret p95 | Ret Max |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `baseline` | 0.600 (n=15) | 0.933 (n=15) | 1.000 (n=15) | 0.856 (n=15) | 0.750 (n=15) | 27.3 (n=23) | 27.5 | 36.3 | 36.6 |
+| `new_vector` | 0.733 (n=15) | 0.867 (n=15) | 1.000 (n=15) | 0.789 (n=15) | 0.822 (n=15) | 36.8 (n=23) | 30.4 | 42.9 | 161.2 |
+| `bm25` | 0.867 (n=15) | 0.867 (n=15) | 0.867 (n=15) | 0.833 (n=15) | 0.867 (n=15) | 0.7 (n=23) | 0.5 | 1.6 | 1.8 |
+| `hybrid_rrf` | 0.733 (n=15) | 0.867 (n=15) | 0.867 (n=15) | 0.833 (n=15) | 0.800 (n=15) | 17.4 (n=23) | 16.8 | 22.6 | 35.0 |
+| `hybrid_rerank` | 0.800 (n=15) | 0.800 (n=15) | 1.000 (n=15) | 0.756 (n=15) | 0.843 (n=15) | 1334.8 (n=23) | 1377.0 | 1717.5 | 1812.8 |
+
+### Notes for Error Analysis (Failed Hit@1 IDs)
+- `baseline`: q009, q011, q012, q013, q021, q026
+- `new_vector`: q008, q009, q011, q013
+- `bm25`: q011, q021
+- `hybrid_rrf`: q009, q011, q013, q021
+- `hybrid_rerank`: q011, q021, q026
+
 ## Manual Check
 - Manual check not completed yet.
 
 ## How to Read This Report
-- **(a) Ceiling effect at k=5:** `Hit@5` (1.000) and `Recall@5` (0.967) are saturated for both configs on this benchmark, so differences at `k=5` are uninformative.
-- **(b) Small-sample noise:** Differences of 1 or 2 questions out of `n=15` retrieval-scored dev items are within noise.
+- **(a) Ceiling effect at k=5:** `Hit@5` is saturated on this benchmark; judge differences on `Hit@1`, `MRR`, and `Recall@3` rather than `Hit@5`.
+- **(b) Small-sample noise:** With `n=15` evidence-scored dev items, differences of 1 or 2 questions are within noise.
 - **(c) Exploratory multi-doc slice:** `multi_doc` has only 3 dev items (5 total across dev + test) and is exploratory only.
 - **(d) Heuristic behavioral rates:** Abstention (`unanswerable`, `n=4`) and clarification (`ambiguous`, `n=4`) rates are keyword heuristics on very small samples.
-- **(e) Split scope:** Only the `dev` split (`n=23`) was evaluated here; the held-out `test` split has not been run.
-- **(f) No winner claimed:** No conclusion about which configuration is better should be drawn from this report.
+- **(e) Fixed settings & split scope:** Retrieval settings (`pool_size=20`, `rrf_k=60`, `top_k=5`) were fixed in advance without tuning on dev. Only the `dev` split (`n=23`) was evaluated here; the held-out `test` split has not been run.
+- **(f) No winner claimed:** No conclusion about a best configuration should be drawn from dev alone.
