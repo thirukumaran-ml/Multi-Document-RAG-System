@@ -310,8 +310,12 @@ if "rag" in st.session_state:
                     st.markdown(
                         f"### Source {i} — `{source.chunk.filename}` (Page {source.chunk.page})"
                     )
+                    if source.score_type in ("bm25", "rrf", "rerank"):
+                        score_label = f"{source.score_type.upper()} score: `{source.score:.4f}` (higher = better)"
+                    else:
+                        score_label = f"Distance: `{source.score:.4f}` (lower = closer)"
                     st.caption(
-                        f"Chunk ID: `{source.chunk.chunk_id}` | Distance: `{source.score:.4f}` (lower = closer)"
+                        f"Chunk ID: `{source.chunk.chunk_id}` | {score_label}"
                     )
 
                     text = source.chunk.text

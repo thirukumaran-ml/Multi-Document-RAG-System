@@ -2,6 +2,7 @@
 
 import os
 import time
+from collections.abc import Callable
 
 from core.config import Settings, get_settings
 from core.exceptions import EmptyDocumentError, LLMError, RateLimitError
@@ -12,7 +13,10 @@ from generation.prompts import build_prompt
 from ingestion.pdf_loader import extract_pages_from_pdf
 from ingestion.text_splitter import split_pages
 from retrieval import vector_store as default_vector_store
+from retrieval.bm25 import BM25Index, build_bm25_index
 from retrieval.embeddings import load_embedding_model
+from retrieval.fusion import hybrid_retrieve
+from retrieval.reranker import CrossEncoderReranker
 from retrieval.retriever import retrieve_relevant_chunks
 
 logger = get_logger(__name__)
@@ -31,6 +35,60 @@ _TRANSIENT_MARKERS = (
 )
 
 
+def build_retrieval_strategy(
+    mode: str,
+    embedding_model,
+    index,
+    chunks: list[Chunk],
+    settings: Settings,
+    bm25_index: BM25Index | None = None,
+    reranker: CrossEncoderReranker | None = None,
+    dense_fn: Callable = retrieve_relevant_chunks,
+) -> Callable[[str, int], list[RetrievedChunk]]:
+    """Build a ``(query, top_k) -> list[RetrievedChunk]`` strategy for the given mode."""
+    if mode == "vector":
+        return lambda q, k: dense_fn(
+            query=q, model=embedding_model, index=index, chunks=chunks, top_k=k
+        )
+    if mode == "bm25":
+        b_idx = bm25_index if bm25_index is not None else build_bm25_index(chunks)
+        return lambda q, k: b_idx.search(q, top_n=k)
+    if mode == "hybrid":
+        b_idx = bm25_index if bm25_index is not None else build_bm25_index(chunks)
+        return lambda q, k: hybrid_retrieve(
+            query=q,
+            dense_fn=lambda dq, dn: dense_fn(
+                query=dq, model=embedding_model, index=index, chunks=chunks, top_k=dn
+            ),
+            bm25_fn=lambda bq, bn: b_idx.search(bq, top_n=bn),
+            pool_size=settings.retrieval_pool_size,
+            rrf_k=settings.rrf_k,
+            top_n=k,
+        )
+    if mode == "hybrid_rerank":
+        b_idx = bm25_index if bm25_index is not None else build_bm25_index(chunks)
+        rr = reranker if reranker is not None else CrossEncoderReranker(settings.reranker_model)
+
+        def _hybrid_rerank(q: str, k: int) -> list[RetrievedChunk]:
+            candidates = hybrid_retrieve(
+                query=q,
+                dense_fn=lambda dq, dn: dense_fn(
+                    query=dq, model=embedding_model, index=index, chunks=chunks, top_k=dn
+                ),
+                bm25_fn=lambda bq, bn: b_idx.search(bq, top_n=bn),
+                pool_size=settings.retrieval_pool_size,
+                rrf_k=settings.rrf_k,
+                top_n=settings.retrieval_pool_size,
+            )
+            return rr.rerank(q, candidates, top_k=k)
+
+        return _hybrid_rerank
+
+    raise ValueError(
+        f"Unknown retrieval_mode '{mode}'. Expected one of: vector, bm25, hybrid, hybrid_rerank."
+    )
+
+
 class RAGPipeline:
     """End-to-end RAG pipeline with dependency injection for embedder, vector store, retriever, and LLM."""
 
@@ -41,6 +99,7 @@ class RAGPipeline:
         retriever_fn=None,
         vector_store=None,
         settings: Settings | None = None,
+        reranker: CrossEncoderReranker | None = None,
     ):
         self.settings = settings or get_settings()
         self.embedding_model = (
@@ -49,11 +108,13 @@ class RAGPipeline:
             else load_embedding_model(self.settings.embedding_model)
         )
         self.llm = llm if llm is not None else load_llm()
-        self.retriever_fn = retriever_fn or retrieve_relevant_chunks
+        self.retriever_fn = retriever_fn
         self.vector_store = vector_store or default_vector_store
+        self.reranker = reranker
 
         self.index = None
         self.chunks: list[Chunk] | None = None
+        self.bm25_index: BM25Index | None = None
 
     # ==========================================
     # PROCESS MULTIPLE PDFS
@@ -76,6 +137,7 @@ class RAGPipeline:
         if not all_chunks:
             self.chunks = []
             self.index = None
+            self.bm25_index = None
             raise EmptyDocumentError(
                 "No extractable text was found in the uploaded PDF(s). "
                 "Scanned or image-only PDFs are not supported."
@@ -84,6 +146,11 @@ class RAGPipeline:
         self.chunks = all_chunks
         embeddings = self.embedding_model.encode([c.text for c in self.chunks])
         self.index = self.vector_store.create_faiss_index(embeddings)
+        self.bm25_index = (
+            build_bm25_index(self.chunks)
+            if self.settings.retrieval_mode in ("bm25", "hybrid", "hybrid_rerank")
+            else None
+        )
 
         os.makedirs(self.settings.vectorstore_dir, exist_ok=True)
         self.vector_store.save_faiss_index(self.index, self.settings.faiss_index_path)
@@ -98,6 +165,11 @@ class RAGPipeline:
         """Load persisted FAISS index and JSON chunk metadata from disk."""
         self.index = self.vector_store.load_faiss_index(self.settings.faiss_index_path)
         self.chunks = self.vector_store.load_chunks(self.settings.chunks_path)
+        self.bm25_index = (
+            build_bm25_index(self.chunks)
+            if self.settings.retrieval_mode in ("bm25", "hybrid", "hybrid_rerank")
+            else None
+        )
         logger.info("Loaded vector store with %d chunk(s).", len(self.chunks))
 
     # ==========================================
@@ -151,13 +223,25 @@ class RAGPipeline:
 
         start_time = time.perf_counter()
 
-        retrieved_chunks: list[RetrievedChunk] = self.retriever_fn(
-            query=request.question,
-            model=self.embedding_model,
-            index=self.index,
-            chunks=self.chunks,
-            top_k=k,
-        )
+        if self.retriever_fn is not None:
+            retrieved_chunks: list[RetrievedChunk] = self.retriever_fn(
+                query=request.question,
+                model=self.embedding_model,
+                index=self.index,
+                chunks=self.chunks,
+                top_k=k,
+            )
+        else:
+            strategy = build_retrieval_strategy(
+                mode=self.settings.retrieval_mode,
+                embedding_model=self.embedding_model,
+                index=self.index,
+                chunks=self.chunks,
+                settings=self.settings,
+                bm25_index=self.bm25_index,
+                reranker=self.reranker,
+            )
+            retrieved_chunks = strategy(request.question, k)
 
         context = "\n\n".join(rc.chunk.text for rc in retrieved_chunks)
         prompt = build_prompt(context=context, question=request.question)
