@@ -1,0 +1,435 @@
+# Technical Project Handover Documentation
+
+**Project:** PDF Question Answering System (Multi-Document RAG)  
+**Repository:** `https://github.com/thirukumaran-ml/Multi-Document-RAG-System.git`  
+**Document Purpose:** Comprehensive technical handover for onboarding a developer or AI assistant to maintain, operate, and extend the existing baseline RAG system into an Agentic RAG System with LLM Evaluation, Guardrails, and Performance Monitoring.
+
+---
+
+## 1. Project Overview
+
+### Project Name and Objective
+- **Project Name:** PDF Question Answering System (RAG) (also titled **AI Document Assistant (RAG)** in `README.md`)
+- **Objective:** Enable users to upload one or more PDF documents via a web interface, index their textual content into a local vector database, and ask natural language questions answered using Retrieval-Augmented Generation (RAG).
+
+### Problem Statement
+Users working with multiple PDF documents need a way to query across document contents without manually reading or keyword-searching every file. The system extracts text from uploaded PDFs, chunks and embeds it into a vector space, retrieves semantically relevant passages for a user query, and synthesizes a grounded answer using a Large Language Model (LLM).
+
+### Current Functionalities
+- Multi-PDF upload and ingestion via a Streamlit web UI (`app.py`).
+- Text extraction from PDFs using `pypdf` (`utils/pdf_loader.py`).
+- Recursive character-based text chunking (`utils/text_splitter.py`).
+- Local dense vector embedding generation using `sentence-transformers/all-MiniLM-L6-v2` (`utils/embeddings.py`).
+- Vector indexing and persistence using `faiss-cpu` (`IndexFlatL2`) and `pickle` (`utils/vector_store.py`).
+- Reloading a previously persisted local vector store (`vectorstore/faiss_index.bin` and `vectorstore/chunks.pkl`) from the sidebar.
+- Top-k semantic retrieval (`top_k=5`) and grounded answer generation using Google's `gemini-2.5-flash` (`utils/rag_pipeline.py`, `utils/llm.py`, `utils/prompts.py`).
+- Chat-style Q&A interface with expandable retrieved source previews (up to 500 characters per chunk).
+
+### Current Development Status
+- **Stage:** Working baseline / MVP prototype.
+- **State:** Core single-turn RAG pipeline and Streamlit UI are implemented and backed by a local virtual environment (`testenv/`) and a pre-built local `vectorstore/` containing 69 chunks (384-dimensional embeddings).
+- **Gaps:** No automated tests, no evaluation framework, no guardrails, no observability/tracing, no API backend, no containerization for the RAG app, and no multi-turn conversational memory passed to the LLM.
+
+---
+
+## 2. Technology Stack
+
+| Layer / Category | Technology | Specific Model / Version (from `requirements.txt` & code) |
+| :--- | :--- | :--- |
+| **Programming Language** | Python | `3.12.7` (verified in `testenv\Scripts\python.exe`) |
+| **Frontend / UI** | Streamlit | `streamlit==1.58.0` |
+| **Backend Architecture** | Monolithic Python (in-process) | Executed directly inside Streamlit (`app.py`); no separate REST API |
+| **LLM Provider & Model** | Google Gemini via LangChain | `gemini-2.5-flash` via `langchain-google-genai==4.2.4`, `google-genai==2.7.0` |
+| **Embedding Model** | Sentence Transformers (Hugging Face) | `sentence-transformers/all-MiniLM-L6-v2` (`sentence-transformers==5.5.1`, `transformers==5.9.0`, `torch==2.12.0`) |
+| **Vector Database** | FAISS (CPU, in-memory + disk binary) | `faiss-cpu==1.14.2` (`faiss.IndexFlatL2`) |
+| **PDF Processing** | PyPDF | `pypdf==6.12.2` |
+| **Text Splitting** | LangChain Text Splitters | `langchain-text-splitters==1.1.2` (`RecursiveCharacterTextSplitter`) |
+| **RAG / Agent Frameworks (Installed)** | LangChain / LangGraph / LangSmith | `langchain==1.3.2`, `langchain-core==1.4.0`, `langchain-community==0.4.2`, `langgraph==1.2.2`, `langsmith==0.8.6` *(Note: `langgraph` and `langsmith` are installed in `requirements.txt` but not yet used in code)* |
+| **Environment Config** | python-dotenv | `python-dotenv==1.2.2` |
+| **Data / Numerical** | NumPy, Pandas, Pickle | `numpy==2.4.6`, `pandas==3.0.3`, Python stdlib `pickle` |
+| **Validation / Web Servers (Installed)** | Pydantic, Starlette, Uvicorn | `pydantic==2.13.4`, `starlette==1.2.0`, `uvicorn==0.48.0` *(not used in current RAG app)* |
+
+---
+
+## 3. Project Directory Structure
+
+```text
+PDF Question Answering System (RAG)/
+├── app.py                          # Main Streamlit application entry point
+├── README.md                       # Project overview, setup, and usage guide
+├── requirements.txt                # Pinned Python dependencies (UTF-16LE encoded)
+├── .env                            # Local environment variables (gitignored; contains GOOGLE_API_KEY)
+├── .gitignore                      # Ignores testenv/, venv/, .env, vectorstore/, __pycache__/, data/, etc.
+├── data/                           # Local sample data directory (gitignored)
+│   └── Sample.pdf                  # Sample PDF (~1.1 MB)
+├── vectorstore/                    # Persisted local vector store (gitignored)
+│   ├── faiss_index.bin             # Serialized FAISS IndexFlatL2 (69 vectors, dim=384)
+│   └── chunks.pkl                  # Pickled Python list of 69 text chunk strings
+├── utils/                          # Core RAG pipeline modules
+│   ├── __init__.py                 # (Not present; Python 3.12 treats utils as a namespace package)
+│   ├── embeddings.py               # Loads SentenceTransformer embedding model
+│   ├── llm.py                      # Loads ChatGoogleGenerativeAI (gemini-2.5-flash)
+│   ├── pdf_loader.py               # Extracts raw text from PDF files using pypdf
+│   ├── prompts.py                  # Defines the RAG prompt template
+│   ├── rag_pipeline.py             # Orchestrates PDF ingestion, indexing, retrieval, and QA
+│   ├── retriever.py                # Performs FAISS L2 similarity search
+│   ├── text_splitter.py            # Splits text into overlapping character chunks
+│   └── vector_store.py             # Creates, saves, and loads FAISS index and pickled chunks
+├── testenv/                        # Local Python 3.12.7 virtual environment (gitignored)
+└── Insurance-Premium-Prediction/   # Unrelated nested Git repository (Hugging Face Spaces Streamlit template)
+    ├── .git/
+    ├── .gitattributes
+    ├── Dockerfile
+    ├── README.md
+    ├── requirements.txt
+    └── src/streamlit_app.py
+```
+
+### Application Entry Points
+- **Primary Entry Point:** `app.py` (launched via `streamlit run app.py`).
+- **Core Pipeline Class:** `RAGPipeline` in `utils/rag_pipeline.py` (instantiated and invoked by `app.py`).
+- **Unrelated Subdirectory Note:** `Insurance-Premium-Prediction/` is an embedded Git repository containing a generic Hugging Face Spaces Streamlit spiral-plot template (`src/streamlit_app.py`, `Dockerfile`) committed in `e3a95f95` ("Initial deployment"). It is not imported or used by the RAG application.
+
+---
+
+## 4. Current System Architecture
+
+### End-to-End Workflow
+
+1. **Initialization (`app.py`):**
+   - Sets Streamlit page config and initializes `st.session_state.messages` as an empty list.
+   - Renders sidebar controls ("Clear Chat", "Load Saved Vector DB" if `vectorstore/faiss_index.bin` exists) and system metrics.
+2. **Ingestion & Indexing (`Process PDFs` flow):**
+   - User uploads one or more `.pdf` files via `st.file_uploader`.
+   - `app.py` writes each `UploadedFile` into a temporary file on disk using `tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")`.
+   - `app.py` instantiates `RAGPipeline()`, which eagerly loads `SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")` and `ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0)`.
+   - `RAGPipeline.process_pdfs(pdf_paths)` iterates over each path:
+     - Calls `extract_text_from_pdf(pdf_path)` to concatenate text across all pages.
+     - Calls `split_text(text)` using `RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)`.
+     - Appends resulting string chunks to `all_chunks`.
+   - Encodes `self.chunks` into dense embeddings via `self.embedding_model.encode(self.chunks)`.
+   - Builds a `faiss.IndexFlatL2(dimension)` index and adds all embeddings.
+   - Persists the index to `vectorstore/faiss_index.bin` and the chunk list to `vectorstore/chunks.pkl`.
+   - Stores the `RAGPipeline` instance in `st.session_state.rag` and resets `st.session_state.messages = []`.
+3. **Loading Saved Index (`Load Saved Vector DB` flow):**
+   - Instantiates `RAGPipeline()` and calls `rag.load_vectorstore()`, reading `vectorstore/faiss_index.bin` and `vectorstore/chunks.pkl` into `self.index` and `self.chunks`.
+4. **Retrieval & Generation (`answer_question` flow):**
+   - User submits a query in `st.chat_input`.
+   - `app.py` appends the user message to `st.session_state.messages` and calls `st.session_state.rag.answer_question(question)`.
+   - `retrieve_relevant_chunks(...)` encodes the query with `all-MiniLM-L6-v2`, casts to `float32`, and runs `index.search(..., top_k=5)`.
+   - Retrieved chunks are joined with `"\n\n"` into a single `context` string.
+   - `build_prompt(context, question)` formats the context and question into a strict grounding prompt.
+   - `self.llm.invoke(prompt)` sends the prompt to `gemini-2.5-flash`.
+   - On success, returns `{"answer": response.content, "sources": retrieved_chunks}`.
+   - On exception, catches `RESOURCE_EXHAUSTED` (returning a quota warning + `retrieved_chunks[0]`) or other errors (returning the error message).
+   - `app.py` renders the assistant answer and an expandable `"📚 Sources Used"` section showing the first 500 characters of each retrieved chunk.
+
+### Architecture Diagram
+
+```mermaid
+flowchart TD
+    subgraph UI["Streamlit Frontend (app.py)"]
+        A[Upload Multiple PDFs] --> B[Write Temp PDFs to Disk]
+        L[Click Load Saved Vector DB] --> M[RAGPipeline.load_vectorstore]
+        Q[User Query via st.chat_input] --> R[RAGPipeline.answer_question]
+    end
+
+    subgraph Ingestion["Document Ingestion & Indexing"]
+        B --> C["extract_text_from_pdf (pypdf)"]
+        C --> D["split_text (RecursiveCharacterTextSplitter: 1000/200)"]
+        D --> E["embedding_model.encode (all-MiniLM-L6-v2, 384d)"]
+        E --> F["create_faiss_index (IndexFlatL2)"]
+        F --> G[(vectorstore/faiss_index.bin & chunks.pkl)]
+    end
+
+    subgraph Retrieval["Retrieval & Generation"]
+        M --> G
+        R --> H["Query Embedding (all-MiniLM-L6-v2)"]
+        H --> I["FAISS index.search (top_k=5, L2)"]
+        G --> I
+        I --> J["Join Chunks + build_prompt"]
+        J --> K["ChatGoogleGenerativeAI (gemini-2.5-flash, temp=0)"]
+        K --> O[Answer + 5 Source Chunks]
+        K -.->|RESOURCE_EXHAUSTED| P[Fallback: Top-1 Chunk]
+    end
+
+    O --> UI
+    P --> UI
+```
+
+---
+
+## 5. Detailed Component Breakdown
+
+### 1. `app.py` (Streamlit UI)
+- **File Location:** `app.py`
+- **Important Elements:** Page config, `st.session_state.messages`, `st.session_state.rag`, sidebar controls (`Clear Chat`, `Load Saved Vector DB`), `st.file_uploader`, `Process PDFs` button handler, `st.chat_input` loop, `st.expander("📚 Sources Used")`.
+- **Inputs / Outputs:** Accepts uploaded PDF files (`UploadedFile`), button clicks, and chat questions; outputs rendered markdown answers, chunk count metrics, and 500-char source previews.
+- **Dependencies:** `streamlit`, `tempfile`, `os`, `utils.rag_pipeline.RAGPipeline`.
+- **Implementation Logic:** Manages UI state via `st.session_state`. Creates temporary PDF files on every "Process PDFs" click and passes their paths to `RAGPipeline.process_pdfs()`.
+- **Interactions:** Sole consumer of `RAGPipeline`.
+
+### 2. `utils/rag_pipeline.py` (`RAGPipeline`)
+- **File Location:** `utils/rag_pipeline.py`
+- **Important Classes & Methods:**
+  - `RAGPipeline.__init__(self)`: Loads `self.embedding_model` and `self.llm`; initializes `self.index = None`, `self.chunks = None`.
+  - `RAGPipeline.process_pdfs(self, pdf_paths)`: Extracts text, splits into chunks, encodes embeddings, builds FAISS index, and saves index + chunks to `vectorstore/`.
+  - `RAGPipeline.load_vectorstore(self)`: Loads `vectorstore/faiss_index.bin` and `vectorstore/chunks.pkl`.
+  - `RAGPipeline.answer_question(self, question)`: Guards against `self.index is None`, retrieves `top_k=5` chunks, builds prompt, invokes LLM with error handling, returns `{"answer": str, "sources": list[str]}`.
+- **Dependencies:** `os`, all other `utils/*` modules.
+- **Interactions:** Central orchestrator between UI (`app.py`) and all utility modules.
+
+### 3. `utils/pdf_loader.py`
+- **File Location:** `utils/pdf_loader.py`
+- **Important Functions:** `extract_text_from_pdf(pdf_path) -> str | None`
+- **Dependencies:** `pypdf.PdfReader`.
+- **Implementation Logic:** Iterates through `reader.pages`, extracts text per page, appends `"\n"`, and returns the combined string. Catches any `Exception`, prints to stdout, and returns `None`.
+- **Interactions:** Called by `RAGPipeline.process_pdfs`.
+
+### 4. `utils/text_splitter.py`
+- **File Location:** `utils/text_splitter.py`
+- **Important Functions:** `split_text(text) -> list[str]`
+- **Dependencies:** `langchain_text_splitters.RecursiveCharacterTextSplitter`.
+- **Implementation Logic:** Configures `chunk_size=1000`, `chunk_overlap=200`, `length_function=len`, and splits raw text into string chunks.
+- **Interactions:** Called by `RAGPipeline.process_pdfs`.
+
+### 5. `utils/embeddings.py`
+- **File Location:** `utils/embeddings.py`
+- **Important Functions:** `load_embedding_model() -> SentenceTransformer`
+- **Dependencies:** `sentence_transformers.SentenceTransformer`.
+- **Implementation Logic:** Instantiates `"sentence-transformers/all-MiniLM-L6-v2"`.
+- **Interactions:** Called by `RAGPipeline.__init__`; model instance is passed to `retrieve_relevant_chunks` and used directly in `process_pdfs`.
+
+### 6. `utils/vector_store.py`
+- **File Location:** `utils/vector_store.py`
+- **Important Functions:**
+  - `create_faiss_index(embeddings) -> faiss.IndexFlatL2`
+  - `save_faiss_index(index, path)`
+  - `load_faiss_index(path) -> faiss.Index`
+  - `save_chunks(chunks, path)`
+  - `load_chunks(path) -> list[str]`
+- **Dependencies:** `faiss`, `numpy`, `pickle`.
+- **Implementation Logic:** Converts embeddings to `np.float32`, creates `faiss.IndexFlatL2(embeddings.shape[1])`, adds vectors, and serializes index via `faiss.write_index` and chunks via `pickle.dump`.
+- **Interactions:** Called by `RAGPipeline.process_pdfs` and `RAGPipeline.load_vectorstore`.
+
+### 7. `utils/retriever.py`
+- **File Location:** `utils/retriever.py`
+- **Important Functions:** `retrieve_relevant_chunks(query, model, index, chunks, top_k=3) -> list[str]`
+- **Dependencies:** `numpy`.
+- **Implementation Logic:** Encodes `[query]`, converts to `float32`, calls `index.search(..., top_k)`, and maps `indices[0]` back to `chunks[i]`.
+- **Interactions:** Called by `RAGPipeline.answer_question` (which overrides `top_k=5`).
+
+### 8. `utils/prompts.py`
+- **File Location:** `utils/prompts.py`
+- **Important Functions:** `build_prompt(context, question) -> str`
+- **Dependencies:** None (pure Python f-string).
+- **Implementation Logic:** Formats `context` and `question` into a single prompt instructing the LLM to answer only from context or reply `"I could not find the answer in the provided document."`.
+- **Interactions:** Called by `RAGPipeline.answer_question`.
+
+### 9. `utils/llm.py`
+- **File Location:** `utils/llm.py`
+- **Important Functions:** `load_llm() -> ChatGoogleGenerativeAI`
+- **Dependencies:** `os`, `dotenv.load_dotenv`, `langchain_google_genai.ChatGoogleGenerativeAI`, optional `streamlit`.
+- **Implementation Logic:** Calls `load_dotenv()`, attempts to read `GOOGLE_API_KEY` from `st.secrets` (falling back to `os.getenv("GOOGLE_API_KEY")`), and returns `ChatGoogleGenerativeAI(model="gemini-2.5-flash", google_api_key=api_key, temperature=0)`.
+- **Interactions:** Called by `RAGPipeline.__init__`.
+
+---
+
+## 6. RAG Pipeline Configuration
+
+| Parameter / Component | Configured Value / Behavior | Source File |
+| :--- | :--- | :--- |
+| **Document Loader** | `pypdf.PdfReader` (page-by-page `extract_text()`) | `utils/pdf_loader.py` |
+| **Text Splitting Strategy** | `RecursiveCharacterTextSplitter` | `utils/text_splitter.py` |
+| **Chunk Size** | `1000` characters (`length_function=len`) | `utils/text_splitter.py` |
+| **Chunk Overlap** | `200` characters | `utils/text_splitter.py` |
+| **Embedding Model** | `sentence-transformers/all-MiniLM-L6-v2` | `utils/embeddings.py` |
+| **Embedding Dimensions** | `384` (verified in `vectorstore/faiss_index.bin`) | `vectorstore/faiss_index.bin` |
+| **Vector Index Type** | `faiss.IndexFlatL2` (exact L2 / Euclidean distance) | `utils/vector_store.py` |
+| **Similarity Search Method** | Dense vector L2 distance (`index.search`) | `utils/retriever.py` |
+| **Top-k Retrieval** | `5` in `RAGPipeline.answer_question` (function default is `3`) | `utils/rag_pipeline.py`, `utils/retriever.py` |
+| **LLM Provider & Model** | `ChatGoogleGenerativeAI`, `model="gemini-2.5-flash"` | `utils/llm.py` |
+| **Temperature** | `0` | `utils/llm.py` |
+| **Other Generation Params** | Defaults (no `max_tokens`, `top_p`, or `timeout` set) | `utils/llm.py` |
+| **Conversation History** | UI-only (`st.session_state.messages`); **not** passed to retriever or LLM | `app.py`, `utils/rag_pipeline.py` |
+| **Source Citation Handling** | Raw chunk text list (`sources`), displayed truncated to `500` chars in UI; no filename or page metadata | `app.py`, `utils/rag_pipeline.py` |
+
+### Exact Prompt Template (`utils/prompts.py`)
+```text
+You are a helpful AI assistant.
+
+Answer ONLY using the information provided in the context.
+
+If the answer is not available in the context, say:
+"I could not find the answer in the provided document."
+
+Context:
+{context}
+
+Question:
+{question}
+
+Answer:
+```
+
+---
+
+## 7. Environment and Setup
+
+### Python & Virtual Environment
+- **Python Version:** `3.12.7` (verified in `testenv/`).
+- **Virtual Environment:** Located at `testenv/` (Windows layout: `testenv\Scripts\python.exe`, `testenv\Scripts\streamlit.exe`).
+- **Create / Activate (Windows PowerShell):**
+  ```powershell
+  python -m venv testenv
+  .\testenv\Scripts\Activate.ps1
+  ```
+
+### Dependency Installation
+```powershell
+pip install -r requirements.txt
+```
+> **Note:** `requirements.txt` is currently encoded as **UTF-16LE with BOM** (`\xff\xfe`). This works with `pip` on Windows, but may require conversion to UTF-8 for Linux/Docker environments or certain CI tools.
+
+### Required Environment Variables
+Create a `.env` file in the project root (or configure Streamlit Secrets `.streamlit/secrets.toml` for cloud deployment):
+```env
+GOOGLE_API_KEY=your_google_gemini_api_key_here
+```
+
+### Running the Application Locally
+```powershell
+.\testenv\Scripts\streamlit.exe run app.py
+```
+(Or `streamlit run app.py` when `testenv` is activated.)
+
+### Platform-Specific Requirements
+- Developed on **Windows** (`testenv\Scripts\...`, PowerShell-generated `requirements.txt`).
+- Uses `faiss-cpu` and `torch==2.12.0` (CPU inference for `all-MiniLM-L6-v2`).
+- First run requires internet access to download `sentence-transformers/all-MiniLM-L6-v2` from Hugging Face Hub (if not cached) and to call the Google Gemini API.
+
+---
+
+## 8. Current Features and Implementation Status
+
+| Feature | Status | Details |
+| :--- | :--- | :--- |
+| Multi-PDF upload & text extraction | **Fully implemented** | `app.py` + `utils/pdf_loader.py` |
+| Text chunking (`1000` / `200`) | **Fully implemented** | `utils/text_splitter.py` |
+| Sentence-Transformers embedding (`all-MiniLM-L6-v2`) | **Fully implemented** | `utils/embeddings.py` |
+| FAISS `IndexFlatL2` indexing & local persistence | **Fully implemented** | `utils/vector_store.py` |
+| Load saved vector store from disk | **Fully implemented** | Sidebar button in `app.py` + `RAGPipeline.load_vectorstore()` |
+| Top-k semantic retrieval & Gemini 2.5 Flash QA | **Fully implemented** | `utils/retriever.py`, `utils/prompts.py`, `utils/llm.py`, `utils/rag_pipeline.py` |
+| Gemini quota exhaustion (`RESOURCE_EXHAUSTED`) fallback | **Fully implemented** | Returns top-1 retrieved chunk on quota error (`utils/rag_pipeline.py`) |
+| Chat UI & source chunk previews | **Fully implemented** | `app.py` (500-char preview per chunk) |
+| Source citations (document name & page numbers) | **Partially implemented** | Displays raw chunk text only; filename and page numbers are not tracked |
+| Conversational memory | **Partially implemented** | Stored in `st.session_state.messages` for UI display only; not sent to LLM |
+| Hybrid search (BM25 + Vector), Reranking, Agentic RAG | **Not implemented** | Listed in `README.md` Future Improvements only |
+| Evaluation (RAGAS / Retrieval metrics), Guardrails, Tracing | **Not implemented** | `langgraph` & `langsmith` are in `requirements.txt` but unused |
+| Automated tests (Pytest), FastAPI backend, Docker | **Not implemented** | No test suite, API server, or RAG Dockerfile exists |
+| Live runtime / Streamlit Cloud deployment | **Unverified** | `st.secrets` support exists in `utils/llm.py`, but no live deployment is verifiable |
+
+---
+
+## 9. Testing and Evaluation
+
+- **Existing Tests & Validation Methods:** None. There are no unit tests, integration tests, or test directories in the repository.
+- **Evaluation Metrics & Results:** None. Neither retrieval quality (Precision@K, Recall@K, MRR) nor generation quality (faithfulness, answer relevance, groundedness) is currently measured.
+- **Error Handling Mechanisms:**
+  - `utils/pdf_loader.py`: `try/except` catches PDF read errors, prints to stdout, and returns `None`.
+  - `utils/llm.py`: `try/except` around `st.secrets.get(...)` falls back to `os.getenv("GOOGLE_API_KEY")`.
+  - `utils/rag_pipeline.py`: Checks `if self.index is None`; wraps `self.llm.invoke(prompt)` in `try/except` with special handling for `"RESOURCE_EXHAUSTED"`.
+- **Known Failure Scenarios (Observed in Code):**
+  1. **Corrupted/Unreadable PDF:** `extract_text_from_pdf` returns `None`, which is passed directly to `split_text(None)` in `process_pdfs`, raising a `TypeError` in `RecursiveCharacterTextSplitter.split_text`.
+  2. **Empty PDF / Image-Only Scanned PDF:** `all_chunks` becomes empty `[]`; `self.embedding_model.encode([])` produces a 1D or empty array, causing `embeddings.shape[1]` in `create_faiss_index` to raise `IndexError`.
+  3. **Small Corpus (`len(chunks) < top_k`):** `faiss` returns `-1` for missing neighbor indices when `ntotal < 5`; `chunks[-1]` silently returns the last chunk repeatedly or fails if `chunks` is empty.
+  4. **Missing Vector Store Files:** Clicking "Load Saved Vector DB" when `chunks.pkl` is missing (while `faiss_index.bin` exists) will raise `FileNotFoundError`.
+  5. **Missing API Key:** `load_llm()` does not validate `api_key is not None`, deferring failure until `self.llm.invoke()`.
+
+---
+
+## 10. Known Issues and Technical Limitations
+
+### Confirmed Issues (Directly Supported by Code)
+- **Architectural & State Limitations:**
+  - **No Conversational Context:** Each question is answered in isolation; follow-up questions like "What about the second point?" fail because `st.session_state.messages` is never passed to `RAGPipeline.answer_question()`.
+  - **Global Overwrite of Vector Store:** Every call to `process_pdfs()` overwrites `vectorstore/faiss_index.bin` and `vectorstore/chunks.pkl`, preventing multi-user isolation or incremental document addition.
+  - **No Document/Page Metadata:** `chunks` is a flat `list[str]`. Source attribution cannot identify which PDF file or page number a chunk came from.
+- **Performance Bottlenecks:**
+  - **Repeated Model Loading:** `RAGPipeline()` is re-instantiated on every "Process PDFs" or "Load Saved Vector DB" click, reloading `SentenceTransformer` and `ChatGoogleGenerativeAI` from scratch without `@st.cache_resource`.
+  - **Temporary File Leak:** `app.py` creates temp files with `tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")` and never deletes them after `process_pdfs()` completes.
+- **Security Vulnerabilities:**
+  - **`pickle.load` Deserialization Risk:** `utils/vector_store.py` uses `pickle.load()` on `chunks.pkl`, which allows arbitrary code execution if the file is tampered with.
+  - **No Prompt Injection / Guardrails:** User queries and untrusted PDF text are interpolated directly into an f-string prompt (`utils/prompts.py`) with no input sanitization, output validation, or PII/safety filtering.
+- **Maintainability & Packaging:**
+  - **`requirements.txt` Encoding:** Saved as UTF-16LE with BOM, which Git marks as binary and non-Windows tools may fail to parse.
+  - **Unrelated Submodule:** `Insurance-Premium-Prediction/` is committed as a nested git repo in the project root, unrelated to the RAG system.
+  - **No Tests, Type Hints, or Logging:** Uses `print()` in `pdf_loader.py`, no `logging` module, minimal docstrings, and zero automated tests.
+
+### Potential Risks
+- **Hallucination Risk:** Relies solely on prompt instruction (`temperature=0`) to stay grounded; no post-generation faithfulness check or citation verification exists.
+- **Scalability Limits:** `faiss.IndexFlatL2` performs brute-force exact search and `chunks.pkl` loads all text into memory, which will degrade in latency and RAM on large document collections.
+- **API Key / Quota Exposure:** Single shared `GOOGLE_API_KEY` with free-tier rate limits (`RESOURCE_EXHAUSTED` already anticipated in code).
+
+---
+
+## 11. Git and Deployment Status
+
+- **Current Branch:** `main` (ahead of `origin/main` by 1 commit).
+- **Remote URL:** `https://github.com/thirukumaran-ml/Multi-Document-RAG-System.git`
+- **Working Tree Status:** Clean (`nothing to commit, working tree clean`).
+- **Latest Commits:**
+  - `e3a95f95` (2026-06-08): `Initial deployment` — added `Insurance-Premium-Prediction` (nested gitlink).
+  - `10387289` (2026-05-31): `Initial commit - Multi-Document Question Answering using RAG` — added core RAG files (`app.py`, `README.md`, `requirements.txt`, `.gitignore`, `utils/*`).
+- **Existing Deployment Configuration:**
+  - No `Dockerfile`, `docker-compose.yml`, CI/CD workflow, or cloud manifest exists for the RAG application.
+  - `utils/llm.py` includes `st.secrets.get("GOOGLE_API_KEY", ...)` indicating intent to support Streamlit Community Cloud.
+  - `Insurance-Premium-Prediction/Dockerfile` is for an unrelated Hugging Face Spaces template and should not be confused with the RAG app.
+- **Current Deployment Status:** Unverified / local only.
+
+---
+
+## 12. Future Upgrade Readiness
+
+| Planned Enhancement | Current Status | Reusable Components | Components to Modify | New Components Required | Compatibility Issues / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Advanced RAG** | Not implemented | `RAGPipeline`, `utils/*` | `utils/rag_pipeline.py`, `utils/text_splitter.py` | Metadata schema (`Document` objects with `source`, `page`), parent-child/semantic chunkers | Current `list[str]` chunks lack metadata; must migrate to `langchain_core.documents.Document` or Pydantic models |
+| **Hybrid Retrieval (Semantic + BM25)** | Not implemented | `utils/retriever.py`, `utils/vector_store.py` | `utils/retriever.py`, `utils/vector_store.py` | BM25 index builder/loader (e.g., `rank_bm25`) persisted alongside FAISS | Need `rank-bm25` package; `chunks.pkl` must stay synchronized with both FAISS and BM25 indices |
+| **Reciprocal Rank Fusion (RRF)** | Not implemented | `retrieve_relevant_chunks` | `utils/retriever.py` | RRF scoring/merging function | Requires returning ranked chunk IDs/scores rather than plain strings |
+| **Cross-Encoder Reranking** | Not implemented | `sentence-transformers` library | `utils/retriever.py`, `utils/rag_pipeline.py` | Cross-Encoder loader (e.g., `CrossEncoder`) & rerank step | Increases CPU latency; model download/caching needed |
+| **LangGraph Agentic Workflows** | Installed (`langgraph==1.2.2`), unused | `utils/llm.py`, `utils/retriever.py`, `utils/prompts.py` | `utils/rag_pipeline.py` | Graph state (`TypedDict`/`BaseModel`), nodes, conditional edges | Clean fit; `langgraph` and `langchain-core==1.4.0` are already compatible in `requirements.txt` |
+| **Query Classification & Rewriting** | Not implemented | `ChatGoogleGenerativeAI` (`utils/llm.py`) | `utils/prompts.py`, `utils/rag_pipeline.py` | Query router/rewriter node + prompts | Adds extra LLM call(s) per query (latency & quota impact) |
+| **Self-Correcting Retrieval** | Not implemented | `utils/retriever.py`, `utils/llm.py` | `utils/rag_pipeline.py` | Relevance grader node + fallback/web-search or rewrite loop | Requires LangGraph cyclic edges and max-retry guard |
+| **RAGAS Evaluation** | Not implemented | `RAGPipeline.answer_question` | `utils/rag_pipeline.py` (expose contexts cleanly) | Eval dataset, RAGAS runner script | `ragas` not in `requirements.txt`; note Gemini API rate limits during batch evals |
+| **Retrieval Metrics (P@K, R@K, MRR)** | Not implemented | `utils/retriever.py` | `utils/retriever.py` (return chunk IDs/metadata) | Ground-truth Q&A-to-chunk mapping + metric calculator | Current string-only chunks make exact ID matching brittle |
+| **Hallucination Detection & Mitigation** | Prompt-only (`temperature=0`) | `utils/prompts.py` | `utils/rag_pipeline.py`, `utils/prompts.py` | Groundedness/faithfulness grader node | Adds 1+ LLM/NLI check per response |
+| **Prompt Injection Mitigation** | Not implemented | None | `utils/prompts.py`, `utils/pdf_loader.py` | Input sanitizer, delimiter hardening, classifier | Untrusted PDFs can inject instructions into `context` |
+| **LLM Input & Output Guardrails** | Not implemented | `utils/rag_pipeline.py` | `utils/rag_pipeline.py` | Input/output guardrail middleware (PII, toxicity, topic) | Must handle blocked responses gracefully in UI/API |
+| **Pydantic Structured Outputs** | Installed (`pydantic==2.13.4`), unused | `utils/llm.py` | `utils/rag_pipeline.py`, `utils/prompts.py` | Pydantic schemas (`AnswerResponse`, `Citation`, `Grade`) | Use `llm.with_structured_output(...)` with `langchain-google-genai==4.2.4` |
+| **LangSmith Tracing & Observability** | Installed (`langsmith==0.8.6`), unused | `ChatGoogleGenerativeAI` | `.env`, `utils/rag_pipeline.py` | `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `@traceable` | SentenceTransformer/FAISS steps need `@traceable` to appear in traces |
+| **Latency, Token & Cost Monitoring** | Not implemented | `response.usage_metadata` (if returned) | `utils/rag_pipeline.py`, `app.py` | Timing decorators, token/cost logger | Requires capturing `response_metadata`/`usage_metadata` from Gemini |
+| **FastAPI Backend** | `starlette`/`uvicorn` installed; `fastapi` missing | All `utils/*` modules | Decouple `st.secrets` in `utils/llm.py`; `app.py` to call API | `fastapi` dependency, API router (`POST /ingest`, `POST /query`) | `utils/llm.py` currently imports `streamlit` inside `load_llm()` |
+| **Docker Containerization** | Not implemented for RAG app | `requirements.txt` (after UTF-8 fix) | Convert `requirements.txt` to UTF-8 | `Dockerfile`, `.dockerignore`, `docker-compose.yml` | Large image size due to `torch==2.12.0`; UTF-16LE `requirements.txt` will break Linux `pip` |
+| **Automated Testing (Pytest)** | Not implemented | `utils/*` modular functions | `utils/pdf_loader.py`, `utils/rag_pipeline.py` (DI for LLM/embedder) | `pytest` dependency, `tests/` suite with mocked LLM | `RAGPipeline.__init__` eagerly loads heavy models; needs dependency injection for fast unit tests |
+| **Statistical Comparison (Baseline vs Agentic)** | Not implemented | Current `RAGPipeline` as baseline | Preserve baseline interface | Benchmark harness, paired statistical tests (`scipy==1.17.1` installed) | `scipy` is already installed; keep current `RAGPipeline` intact as the control baseline |
+
+---
+
+## 13. Developer Handover Summary
+
+- **What Has Been Completed:** A clean, modular baseline RAG prototype (`app.py` + `utils/*`) supporting multi-PDF upload, `pypdf` extraction, `RecursiveCharacterTextSplitter` chunking (`1000`/`200`), `all-MiniLM-L6-v2` embeddings (`384d`), `FAISS IndexFlatL2` persistence, and `gemini-2.5-flash` Q&A.
+- **What Currently Works:** Local Streamlit UI, PDF ingestion and vector store creation/reloading (69 chunks verified in `vectorstore/`), semantic retrieval (`top_k=5`), and single-turn Q&A with basic Gemini quota fallback.
+- **What Remains Incomplete:** Document/page metadata tracking, conversational memory, hybrid search/reranking, LangGraph agentic orchestration, guardrails, RAGAS/retrieval evaluation, LangSmith tracing, FastAPI backend, Dockerization, and Pytest coverage.
+- **Important Architectural Decisions:**
+  - Business logic is separated from `app.py` into `utils/`, making it straightforward to wrap in FastAPI or LangGraph—except for `st.secrets` in `utils/llm.py` and eager model loading in `RAGPipeline.__init__()`.
+  - `langgraph`, `langsmith`, `pydantic`, `scipy`, `starlette`, and `uvicorn` are already pinned in `requirements.txt`.
+- **Recommended Starting Point:**
+  1. Convert `requirements.txt` from UTF-16LE to UTF-8 and clean up/remove the unrelated `Insurance-Premium-Prediction/` submodule if not needed.
+  2. Refactor `RAGPipeline` to accept injected dependencies (for testability) and store structured `Document` metadata (filename, page number, chunk ID) alongside FAISS/BM25 indices.
+  3. Add a `tests/` directory with `pytest` and preserve the current `RAGPipeline` as the baseline for future statistical comparison against the Agentic RAG pipeline.
+- **Files to Inspect First:**
+  1. [app.py](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/app.py) — UI flow and session state.
+  2. [utils/rag_pipeline.py](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/utils/rag_pipeline.py) — Core orchestration and error handling.
+  3. [utils/llm.py](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/utils/llm.py) — Gemini configuration and secret loading.
+  4. [utils/vector_store.py](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/utils/vector_store.py) and [utils/retriever.py](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/utils/retriever.py) — Indexing and search mechanics.
+  5. [requirements.txt](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/requirements.txt) — Exact pinned environment.
