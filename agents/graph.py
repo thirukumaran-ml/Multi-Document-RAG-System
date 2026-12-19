@@ -43,15 +43,26 @@ class AgentState(TypedDict, total=False):
     history: list[dict[str, str]]
     standalone_query: str
     needs_retrieval: bool
-    chunks: list[RetrievedChunk]
+    chunks: list[dict]
     grade: dict[str, object]
     attempts: int
     duplicate_rewrite: bool
     answer: str
-    sources: list[RetrievedChunk]
+    sources: list[dict]
     abstained: bool
     trace: list[dict[str, object]]
     llm_calls: int
+
+
+def _serialize_chunks(chunks: list[RetrievedChunk]) -> list[dict]:
+    return [rc.model_dump() for rc in chunks]
+
+
+def _deserialize_chunks(raw_chunks: list[dict | RetrievedChunk]) -> list[RetrievedChunk]:
+    return [
+        rc if isinstance(rc, RetrievedChunk) else RetrievedChunk.model_validate(rc)
+        for rc in raw_chunks
+    ]
 
 
 def _parse_json_object(raw: str) -> dict | None:
@@ -168,13 +179,13 @@ def build_agent_graph(
         query = state.get("standalone_query") or state["question"]
         chunks = retrieve_fn(query, top_k)
         return {
-            "chunks": chunks,
+            "chunks": _serialize_chunks(chunks),
             "trace": _trace_step(state, "retrieve", f"retrieved {len(chunks)} chunk(s) for '{query}'", t0),
         }
 
     def grade(state: AgentState) -> dict:
         t0 = time.perf_counter()
-        chunks = state.get("chunks", [])[:top_k]
+        chunks = _deserialize_chunks(state.get("chunks", [])[:top_k])
         if not chunks:
             g = {"sufficient": False, "reason": "No document chunks were retrieved."}
             return {
@@ -225,7 +236,8 @@ def build_agent_graph(
 
     def generate(state: AgentState) -> dict:
         t0 = time.perf_counter()
-        sources = state.get("chunks", [])[:top_k]
+        raw_sources = state.get("chunks", [])[:top_k]
+        sources = _deserialize_chunks(raw_sources)
         prompt = GENERATE_PROMPT.format(
             context=_format_context(sources),
             question=state.get("standalone_query") or state["question"],
@@ -237,7 +249,7 @@ def build_agent_graph(
         ]
         return {
             "answer": answer,
-            "sources": sources,
+            "sources": raw_sources,
             "abstained": False,
             "history": history,
             "llm_calls": state.get("llm_calls", 0) + 1,
@@ -246,14 +258,14 @@ def build_agent_graph(
 
     def abstain(state: AgentState) -> dict:
         t0 = time.perf_counter()
-        sources = state.get("chunks", [])[:top_k]
+        raw_sources = state.get("chunks", [])[:top_k]
         history = list(state.get("history", [])) + [
             {"role": "user", "content": state["question"]},
             {"role": "assistant", "content": ABSTAIN_MESSAGE},
         ]
         return {
             "answer": ABSTAIN_MESSAGE,
-            "sources": sources,
+            "sources": raw_sources,
             "abstained": True,
             "history": history,
             "trace": _trace_step(state, "abstain", f"abstained after {state.get('attempts', 0)} rewrite(s)", t0),
@@ -307,7 +319,7 @@ def run_agent(
     latency_ms = round((time.perf_counter() - t0) * 1000, 2)
     return AnswerResponse(
         answer=final_state.get("answer", ABSTAIN_MESSAGE),
-        sources=final_state.get("sources", []),
+        sources=_deserialize_chunks(final_state.get("sources", [])),
         latency_ms=latency_ms,
         trace=final_state.get("trace", []),
         attempts=final_state.get("attempts", 0),
