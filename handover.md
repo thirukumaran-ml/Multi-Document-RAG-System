@@ -445,3 +445,42 @@ On branch `agentic-rag-upgrade`, the project foundation was refactored while pre
 - **Metadata-Aware Per-Page Chunking & JSON Persistence:** `ingestion/pdf_loader.py` and `ingestion/text_splitter.py` now extract and chunk **per page** (rather than whole-document concatenation), attaching `document_id` (first 8 chars of SHA-256), `filename`, `page`, and a stable `chunk_id` (`{filename}::{document_id}::p{page}::c{index}`). `retrieval/vector_store.py` persists chunks as `vectorstore/chunks.json` and raises `VectorStoreNotFoundError` if legacy `chunks.pkl` is encountered.
 - **Schemas, Error Handling, Logging & DI:** Added Pydantic models in `core/schemas.py`, custom exceptions in `core/exceptions.py`, standard Python logging in `core/logging.py`, Gemini content-block normalization (`extract_text`), exponential-backoff retries (max 3) on transient LLM errors, and constructor dependency injection in `generation/rag_pipeline.py`.
 - **Testing:** Added an offline `pytest` suite (`tests/`) covering config, schemas, PDF loading, vector store persistence, LLM retries, pipeline DI, and `baseline/` isolation.
+
+---
+
+## 15. Phase 2: Baseline Evaluation & Next Steps
+
+> **Note:** Sections 1–13 above document the original pre-upgrade snapshot; Sections 14–15 reflect the current state on branch `agentic-rag-upgrade`.
+
+### Phase 2 Status
+- **Benchmark:** Frozen at `35` validated items across 3 PDFs (`Sample.pdf`, `UNIT 2.pdf`, `Unit III- DR and KMeans.pdf`) in `evaluation/benchmark.json` (tag `v2-benchmark-frozen`).
+- **Evaluation Runner & Report:** Implemented in `evaluation/metrics.py` and `evaluation/run_eval.py` with per-question answer caching (`evaluation/results/cache_<config>.json`).
+- **Dev Split Results (`n=23`, `top_k=5`, `0` errors):** Recorded in `evaluation/results/baseline_report.md`:
+
+| Config | Hit@1 | Hit@3 | Hit@5 | Recall@3 | Recall@5 | MRR | Latency p50 / Max (ms) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `baseline` | 0.600 (n=15) | 0.933 (n=15) | 1.000 (n=15) | 0.856 (n=15) | 0.967 (n=15) | 0.750 (n=15) | 983.1 / 45606.5 (n=23) |
+| `new_vector` | 0.733 (n=15) | 0.867 (n=15) | 1.000 (n=15) | 0.789 (n=15) | 0.967 (n=15) | 0.822 (n=15) | 1184.2 / 29105.3 (n=23) |
+
+- **Held-out Test Split:** **Not run yet** (reserved for final evaluation).
+- **Manual Check:** `evaluation/results/manual_check.csv` (10 sampled dev questions) is generated and awaiting owner scoring (`0` wrong, `1` partial, `2` correct).
+
+### Key Findings
+- **Ceiling at `k=5`:** Both configs achieve `Hit@5 = 1.000` and `Recall@5 = 0.967` (`n=15`), making `k=5` uninformative on this benchmark.
+- **Small-Sample Noise:** `Hit@1` (`0.600` vs `0.733`) and `MRR` (`0.750` vs `0.822`) differences correspond to ~2 questions out of `15` and are within noise; `multi_doc` (`n=3` dev) is exploratory only.
+- **Latency Outliers:** Cached answers preserve original live-call latencies; one-time model loading and ingestion are excluded from per-query timings, while retry backoff sleeps (`time.sleep`) are inside `generation_ms`. The slowest rows (`baseline` `q034`: `45.6 s` gen; `new_vector` `q021`: `29.1 s` gen, `q036`: `10.8 s` gen) were mid/late-run generation spikes rather than first-call warm-up (`q001` retrieval was `36.6 ms` baseline / `126.0 ms` new_vector).
+- **Heuristic Rates:** Abstention (`unanswerable`, `n=4`) and clarification (`ambiguous`, `n=4`) rely on keyword heuristics.
+
+### Design Implications for Later Phases
+- **Phase 3 (Retrieval):** Judge changes on `Hit@1`, `MRR`, and `Recall@3` rather than `Hit@5`.
+- **Phase 5 (Generation Eval):** Answer-level quality requires RAGAS alongside `manual_check.csv`.
+- **Phase 8 (Statistical Comparison):** Because evidence-scored sample sizes are small (`15` dev, `~8` test), report `n` and bootstrap confidence intervals, use paired tests and effect sizes, and consider pooling `dev` and `test` for the final comparison.
+
+### Open Decision for Owner (Not Implemented)
+- **Benchmark v2 (~15 harder paraphrased/multi-hop questions):** Adding harder questions would provide stronger statistical power and retrieval headroom above the `k=5` ceiling, at the cost of extra manual review effort and a slightly larger benchmark footprint while keeping the project small.
+
+### Next Steps
+1. Owner fills `evaluation/results/manual_check.csv`.
+2. Owner decides whether to create benchmark `v2` (~15 harder questions).
+3. Run the frozen `test` split once for `baseline` and `new_vector` only when requested by the owner.
+4. **Phase 3 Ablation Plan:** Evaluate (a) `baseline`, (b) `new_vector` (vector-only), (c) BM25-only, (d) hybrid + Reciprocal Rank Fusion (RRF), and (e) hybrid + RRF + cross-encoder rerank using `evaluation/run_eval.py`.
