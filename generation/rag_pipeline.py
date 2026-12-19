@@ -3,7 +3,7 @@
 import os
 import time
 
-from core.config import get_settings
+from core.config import Settings, get_settings
 from core.exceptions import EmptyDocumentError, LLMError, RateLimitError
 from core.logging import get_logger
 from core.schemas import AnswerResponse, Chunk, QueryRequest, RetrievedChunk
@@ -11,15 +11,9 @@ from generation.llm import extract_text, load_llm
 from generation.prompts import build_prompt
 from ingestion.pdf_loader import extract_pages_from_pdf
 from ingestion.text_splitter import split_pages
+from retrieval import vector_store as default_vector_store
 from retrieval.embeddings import load_embedding_model
 from retrieval.retriever import retrieve_relevant_chunks
-from retrieval.vector_store import (
-    create_faiss_index,
-    load_chunks,
-    load_faiss_index,
-    save_chunks,
-    save_faiss_index,
-)
 
 logger = get_logger(__name__)
 
@@ -36,12 +30,25 @@ _TRANSIENT_MARKERS = (
 
 
 class RAGPipeline:
-    """End-to-end RAG pipeline for multi-PDF ingestion and question answering."""
+    """End-to-end RAG pipeline with dependency injection for embedder, vector store, retriever, and LLM."""
 
-    def __init__(self):
-        self.settings = get_settings()
-        self.embedding_model = load_embedding_model()
-        self.llm = load_llm()
+    def __init__(
+        self,
+        embedding_model=None,
+        llm=None,
+        retriever_fn=None,
+        vector_store=None,
+        settings: Settings | None = None,
+    ):
+        self.settings = settings or get_settings()
+        self.embedding_model = (
+            embedding_model
+            if embedding_model is not None
+            else load_embedding_model(self.settings.embedding_model)
+        )
+        self.llm = llm if llm is not None else load_llm()
+        self.retriever_fn = retriever_fn or retrieve_relevant_chunks
+        self.vector_store = vector_store or default_vector_store
 
         self.index = None
         self.chunks: list[Chunk] | None = None
@@ -74,11 +81,11 @@ class RAGPipeline:
 
         self.chunks = all_chunks
         embeddings = self.embedding_model.encode([c.text for c in self.chunks])
-        self.index = create_faiss_index(embeddings)
+        self.index = self.vector_store.create_faiss_index(embeddings)
 
         os.makedirs(self.settings.vectorstore_dir, exist_ok=True)
-        save_faiss_index(self.index, self.settings.faiss_index_path)
-        save_chunks(self.chunks, self.settings.chunks_path)
+        self.vector_store.save_faiss_index(self.index, self.settings.faiss_index_path)
+        self.vector_store.save_chunks(self.chunks, self.settings.chunks_path)
         logger.info("Processed %d PDF(s) into %d chunk(s).", len(pdf_paths), len(self.chunks))
 
     # ==========================================
@@ -87,8 +94,8 @@ class RAGPipeline:
 
     def load_vectorstore(self) -> None:
         """Load persisted FAISS index and JSON chunk metadata from disk."""
-        self.index = load_faiss_index(self.settings.faiss_index_path)
-        self.chunks = load_chunks(self.settings.chunks_path)
+        self.index = self.vector_store.load_faiss_index(self.settings.faiss_index_path)
+        self.chunks = self.vector_store.load_chunks(self.settings.chunks_path)
         logger.info("Loaded vector store with %d chunk(s).", len(self.chunks))
 
     # ==========================================
@@ -142,7 +149,7 @@ class RAGPipeline:
 
         start_time = time.perf_counter()
 
-        retrieved_chunks: list[RetrievedChunk] = retrieve_relevant_chunks(
+        retrieved_chunks: list[RetrievedChunk] = self.retriever_fn(
             query=request.question,
             model=self.embedding_model,
             index=self.index,

@@ -10,6 +10,7 @@ venv/
 # Vector Database
 
 vectorstore/
+vectorstore_baseline/
 
 # Python Cache
 
