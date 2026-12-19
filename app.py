@@ -66,15 +66,18 @@ with st.sidebar:
             "⚡ Load Saved Vector DB"
         ):
 
-            rag = RAGPipeline()
+            try:
+                rag = RAGPipeline()
 
-            rag.load_vectorstore()
+                rag.load_vectorstore()
 
-            st.session_state.rag = rag
+                st.session_state.rag = rag
 
-            st.success(
-                "Vector Database Loaded!"
-            )
+                st.success(
+                    "Vector Database Loaded!"
+                )
+            except Exception as exc:
+                st.error(f"Could not load Vector DB: {exc}")
 
     st.divider()
 
@@ -132,6 +135,7 @@ if uploaded_files:
     ):
 
         pdf_paths = []
+        filenames = []
 
         for uploaded_file in uploaded_files:
 
@@ -147,6 +151,9 @@ if uploaded_files:
                 pdf_paths.append(
                     tmp_file.name
                 )
+                filenames.append(
+                    uploaded_file.name
+                )
 
         with st.spinner(
             "Processing PDF files..."
@@ -155,7 +162,8 @@ if uploaded_files:
             rag = RAGPipeline()
 
             rag.process_pdfs(
-                pdf_paths
+                pdf_paths,
+                filenames=filenames,
             )
 
             st.session_state.rag = rag
@@ -227,9 +235,9 @@ if "rag" in st.session_state:
                 )
             )
 
-            answer = result["answer"]
+            answer = result.answer
 
-            sources = result["sources"]
+            sources = result.sources
 
         # Store Assistant Message
 
@@ -260,12 +268,14 @@ if "rag" in st.session_state:
                 ):
 
                     st.markdown(
-                        f"### Source {i}"
+                        f"### Source {i} — `{source.chunk.filename}` (Page {source.chunk.page})"
                     )
+                    st.caption(f"Chunk ID: `{source.chunk.chunk_id}` | Score: `{source.score:.4f}`")
 
-                    preview = source[:500]
+                    text = source.chunk.text
+                    preview = text[:500]
 
-                    if len(source) > 500:
+                    if len(text) > 500:
                         preview += "..."
 
                     st.write(
