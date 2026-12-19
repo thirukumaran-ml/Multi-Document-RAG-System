@@ -1,31 +1,20 @@
-import os
-from dotenv import load_dotenv
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-load_dotenv()
+from core.config import get_settings
 
 
-def load_llm():
+def load_llm(api_key: str | None = None, model: str | None = None, temperature: float | None = None):
+    """Load the Google Gemini chat model using application settings."""
+    settings = get_settings()
 
-    # Try Streamlit Secrets first (deployment)
-    try:
-        import streamlit as st
-
-        api_key = st.secrets.get(
-            "GOOGLE_API_KEY",
-            os.getenv("GOOGLE_API_KEY")
-        )
-
-    except Exception:
-
-        api_key = os.getenv(
-            "GOOGLE_API_KEY"
-        )
+    resolved_key = api_key if api_key is not None else settings.google_api_key
+    resolved_model = model if model is not None else settings.llm_model
+    resolved_temperature = temperature if temperature is not None else settings.llm_temperature
 
     llm = ChatGoogleGenerativeAI(
-        model="gemini-2.5-flash",
-        google_api_key=api_key,
-        temperature=0
+        model=resolved_model,
+        google_api_key=resolved_key,
+        temperature=resolved_temperature,
     )
 
     return llm

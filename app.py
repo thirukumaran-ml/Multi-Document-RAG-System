@@ -2,6 +2,13 @@ import streamlit as st
 import tempfile
 import os
 
+# Propagate Streamlit Secrets into environment variables before loading settings
+try:
+    if "GOOGLE_API_KEY" in st.secrets and not os.getenv("GOOGLE_API_KEY"):
+        os.environ["GOOGLE_API_KEY"] = st.secrets["GOOGLE_API_KEY"]
+except Exception:
+    pass
+
 from utils.rag_pipeline import RAGPipeline
 
 
