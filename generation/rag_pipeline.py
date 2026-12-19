@@ -20,7 +20,9 @@ logger = get_logger(__name__)
 _TRANSIENT_MARKERS = (
     "429",
     "500",
+    "502",
     "503",
+    "504",
     "resource_exhausted",
     "unavailable",
     "deadline_exceeded",

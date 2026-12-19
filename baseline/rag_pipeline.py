@@ -6,7 +6,6 @@ from baseline.embeddings import load_embedding_model
 from baseline.retriever import retrieve_relevant_chunks
 from baseline.llm import load_llm
 from baseline.prompts import build_prompt
-from generation.llm import extract_text
 
 from baseline.vector_store import (
     create_faiss_index,
@@ -15,6 +14,25 @@ from baseline.vector_store import (
     save_chunks,
     load_chunks
 )
+
+
+def _extract_text(content):
+    """Normalize Gemini content blocks to plain text (inlined for baseline isolation)."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, str) and item:
+                parts.append(item)
+            elif isinstance(item, dict) and item.get("type") == "text":
+                text = item.get("text", "")
+                if text:
+                    parts.append(str(text))
+        return "\n".join(parts)
+    return str(content)
 
 
 class RAGPipeline:
@@ -134,7 +152,7 @@ class RAGPipeline:
                 prompt
             )
 
-            answer = extract_text(response.content)
+            answer = _extract_text(response.content)
 
         except Exception as e:
 
