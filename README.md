@@ -129,6 +129,19 @@ GOOGLE_API_KEY=your_google_api_key_here
 streamlit run app.py
 ```
 
+## 🔍 Retrieval Modes
+
+Set `RETRIEVAL_MODE` in `.env` (default: `vector`):
+
+| Mode | Description |
+| :--- | :--- |
+| `vector` | Dense FAISS L2 search using `all-MiniLM-L6-v2` (default; lower distance = closer). |
+| `bm25` | In-memory BM25Okapi lexical search over `chunks.json` (higher score = better). |
+| `hybrid` | Dense top-`N` + BM25 top-`N` merged with Reciprocal Rank Fusion (`RRF_K=60`). |
+| `hybrid_rerank` | `hybrid` candidate pool (`RETRIEVAL_POOL_SIZE=20`) reranked on CPU with `cross-encoder/ms-marco-MiniLM-L-6-v2`. |
+
+> **First-use note:** `hybrid_rerank` downloads `cross-encoder/ms-marco-MiniLM-L-6-v2` from Hugging Face on first use and runs on CPU (~1.3s median retrieval latency on the 119-chunk corpus).
+
 ## 🧪 Run Tests
 
 ```bash
