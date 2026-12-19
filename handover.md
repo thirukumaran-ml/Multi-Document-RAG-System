@@ -552,3 +552,56 @@ On branch `agentic-rag-upgrade`, the project foundation was refactored while pre
 1. Owner reviews `manual_check.csv` and `manual_check_agentic.csv`.
 2. Begin **Phase 5 (RAGAS answer-quality evaluation)**.
 3. Run the frozen `test` split **once** at the end for all configurations together.
+
+---
+
+## 18. Phase 4.1: Error Analysis & Measurement Fixes
+
+### Phase 4 Error Analysis (Read-Only, Saved Dev Results)
+
+**(a) Questions where `agentic` lost `Hit@3` or `Hit@5` vs `new_vector` (`3` of `15`):**
+1. **`q011` (`single_doc`):** `new_vector` H3=1.0, H5=1.0 | `agentic` H3=0.0, H5=1.0 (`attempts=0`, `abstained=False`).
+   - Original & standalone query (unchanged): *"What are the three disadvantages of One-Hot Encoding mentioned in the text?"*
+   - Grade (attempt 0): `sufficient=True` (*explicitly lists Sparsity, No Semantic Meaning, Dimensionality Explosion*).
+   - Final top-1 chunk: `UNIT 2.pdf, p.3` (from first attempt; no retry).
+2. **`q012` (`single_doc`):** `new_vector` H3=1.0, H5=1.0 | `agentic` H3=0.0, H5=1.0 (`attempts=2`, `abstained=True`).
+   - Original: *"In the two-document Bag of Words example, which vocabulary word has the highest count in both documents, and what is that count?"*
+   - Attempt 0 grade: `sufficient=False` (*does not show frequency vectors/counts*). Rewrite 1: `'Bag of Words document term matrix frequency counts vocabulary highest'` → `sufficient=False`. Rewrite 2: `'term frequency matrix highest count word two documents'` → `sufficient=False`.
+   - Final top-1 chunk: `UNIT 2.pdf, p.8` (from retry attempt 2; abstained).
+3. **`q021` (`single_doc`):** `new_vector` H3=1.0, H5=1.0 | `agentic` H3=0.0, H5=0.0 (`attempts=1`, `abstained=False`).
+   - Original: *"In the K-means worked example, which points are assigned to Cluster 1 when the three current centroids are (3, 9.5), (6.5, 5.25), and (1.5, 3.5)?"*
+   - Attempt 0 grade: `sufficient=False` (*missing dataset points/calculations*). Rewrite 1: `'K-means clustering step iteration example points centroids assignment'` → `sufficient=True` (*explains working steps*).
+   - Final top-1 chunk: `Unit III- DR and KMeans.pdf, p.18` (from retry attempt 1).
+
+**(b) Answerable dev questions (`single_doc` + `multi_doc`, `n=15`) & false-abstention rates:**
+- Agent abstained on `1/15` (`q012`, `attempts=2`, `hit_5=1.0`): false-abstention rate `0.067` (agent flag and updated heuristic).
+- `q021` had `hit_5=0.0`, `agent_abstained=False`, `attempts=1`; `q025` (`attempts=1`, `hit_5=1.0`); `q026` (`attempts=2`, `hit_5=1.0`). All other 11 answerable items had `attempts=0`, `hit_5=1.0`, `agent_abstained=False`.
+- Updated heuristic false-abstention rates on answerable (`n=15`): `baseline`: `0.067` (`1/15`), `new_vector`: `0.200` (`3/15`), `agentic`: `0.067` (`1/15`).
+
+**(c) Single-turn questions altered by `route_and_condense` (`1/23`):**
+- `q032` (`unanswerable`): `"a worked DBSCAN example"` → `"the worked DBSCAN example"`.
+
+**(d) Per-node latency from dev traces (`agentic_dev.csv`):**
+- `generate`: calls=`17`, mean=`7032.2 ms`, max=`42808.4 ms`
+- `route_and_condense`: calls=`23`, mean=`3813.0 ms`, max=`44588.8 ms`
+- `grade`: calls=`40`, mean=`1929.0 ms`, max=`19348.6 ms`
+- `retrieve`: calls=`40`, mean=`1374.6 ms`, max=`3785.3 ms`
+- `rewrite_query`: calls=`17`, mean=`1072.3 ms`, max=`5528.2 ms`
+- `abstain`: calls=`6`, mean=`0.0 ms`, max=`0.0 ms`
+
+**(e) Ambiguous dev questions (`n=4`):**
+- `q036` (*"How does this learning model work?"*): answered (`abstained=False`, `attempts=0`) — `"Based on the provided documents, reinforcement learning works as a feedback-based learning model..."`
+- `q037` (*"What is the main problem with it?"*): answered (`abstained=False`, `attempts=0`) — `"The biggest catch with Label Encoding (the \"Ordinal\" issue) is that it makes the computer think there is an order or rank [UNIT 2.pdf, p.3]..."`
+- `q038` (*"Why is it needed?"*): generated fallback text (`abstained=False`, `attempts=1`) — `"I could not find enough information in the uploaded documents."`
+- `q041` (*"How is it defined?"*): abstained (`abstained=True`, `attempts=2`) — `"I could not find enough information in the uploaded documents to answer this question."`
+
+### Fixed in Phase 4.1
+- **Abstention heuristic (`evaluation/metrics.py`):** Added `"could not find enough information"` matching `ABSTAIN_MESSAGE` in `agents/prompts.py`, plus unit tests in `tests/test_eval_metrics.py`.
+- **Report (`evaluation/run_eval.py`, `evaluation/results/baseline_report.md`):** Added the **Abstention & False-Abstention Summary** table (separate columns for heuristic vs agent flag, unanswerable vs answerable) and noted the abstention/false-abstention trade-off in **How to Read This Report**.
+- **Checkpoint serialization (`agents/graph.py`):** Stored `chunks` and `sources` as JSON-serializable dicts in `AgentState` (`_serialize_chunks` / `_deserialize_chunks`); verified zero warnings under `LANGGRAPH_STRICT_MSGPACK=true`.
+
+### Open Design Decisions for Owner (Not Implemented)
+1. **Rewrite prompt preserves key terms:** Keep original nouns/numbers and add at most a few synonyms instead of dropping specifics (as happened in `q021`). *Trade-off:* reduces topic drift during retries, at the risk of narrower lexical recall when the original phrasing mismatches the document.
+2. **Keep best attempt's evidence instead of last attempt:** Track the highest-scoring or first-sufficient chunk pool rather than overwriting `chunks` on every retry. *Trade-off:* prevents a bad rewrite from degrading final sources (e.g., `q012`/`q021`), but adds small state/scoring logic to choose which attempt wins.
+3. **Add a clarification route for ambiguous questions:** Extend `route_and_condense` to detect underspecified queries and ask a clarifying question directly. *Trade-off:* improves UX on ambiguous queries without extra LLM calls, at the risk of false positives asking for clarification on answerable short queries.
+4. **Latency reduction options:** Use a faster/lighter model for `route_and_condense` and `grade` (which account for 63 of 80 LLM calls in traces). *Trade-off:* cuts median latency and quota pressure significantly, but introduces a second model config to maintain and may reduce grading strictness.
