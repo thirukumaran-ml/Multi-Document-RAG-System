@@ -40,6 +40,13 @@ class Settings(BaseSettings):
         alias="RERANKER_MODEL",
     )
 
+    agent_max_attempts: int = Field(default=2, ge=0, alias="AGENT_MAX_ATTEMPTS")
+    agent_history_window: int = Field(default=4, ge=0, alias="AGENT_HISTORY_WINDOW")
+    agent_retrieval_mode: Literal["vector", "bm25", "hybrid", "hybrid_rerank"] = Field(
+        default="hybrid_rerank",
+        alias="AGENT_RETRIEVAL_MODE",
+    )
+
     vectorstore_dir: str = Field(default="vectorstore", alias="VECTORSTORE_DIR")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 

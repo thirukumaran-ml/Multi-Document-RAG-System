@@ -87,6 +87,11 @@ class AnswerResponse(BaseModel):
     answer: str
     sources: list[RetrievedChunk] = Field(default_factory=list)
     latency_ms: float | None = Field(default=None, ge=0.0)
+    trace: list[dict[str, object]] | None = None
+    attempts: int | None = Field(default=None, ge=0)
+    llm_calls: int | None = Field(default=None, ge=0)
+    standalone_query: str | None = None
+    abstained: bool | None = None
 
     @field_validator("answer")
     @classmethod
