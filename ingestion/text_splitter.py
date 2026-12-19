@@ -11,7 +11,7 @@ def split_pages(
     chunk_size: int | None = None,
     chunk_overlap: int | None = None,
 ) -> list[Chunk]:
-    """Split extracted PDF pages into Chunk objects preserving filename, page, and stable IDs."""
+    """Split extracted PDF pages into Chunk objects preserving document_id, filename, page, and stable IDs."""
     settings = get_settings()
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=chunk_size if chunk_size is not None else settings.chunk_size,
@@ -21,6 +21,7 @@ def split_pages(
 
     chunks: list[Chunk] = []
     for page_entry in pages:
+        document_id = str(page_entry.get("document_id", ""))
         filename = str(page_entry["filename"])
         page_num = int(page_entry["page"])
         text = str(page_entry["text"])
@@ -31,10 +32,16 @@ def split_pages(
             cleaned = piece.strip()
             if not cleaned:
                 continue
-            chunk_id = Chunk.make_id(filename=filename, page=page_num, index=chunk_idx)
+            chunk_id = Chunk.make_id(
+                filename=filename,
+                page=page_num,
+                index=chunk_idx,
+                document_id=document_id,
+            )
             chunks.append(
                 Chunk(
                     chunk_id=chunk_id,
+                    document_id=document_id,
                     filename=filename,
                     page=page_num,
                     text=cleaned,
@@ -49,6 +56,7 @@ def split_text(
     text: str,
     filename: str = "document.pdf",
     page: int = 1,
+    document_id: str = "",
     chunk_size: int | None = None,
     chunk_overlap: int | None = None,
 ) -> list[Chunk]:
@@ -56,7 +64,7 @@ def split_text(
     if not text or not text.strip():
         return []
     return split_pages(
-        [{"filename": filename, "page": page, "text": text}],
+        [{"document_id": document_id, "filename": filename, "page": page, "text": text}],
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
     )

@@ -9,7 +9,20 @@ try:
 except Exception:
     pass
 
+from pydantic import ValidationError
+
+from core.config import get_settings
+from core.exceptions import (
+    EmptyDocumentError,
+    PDFExtractionError,
+    RAGError,
+    VectorStoreNotFoundError,
+)
+from core.logging import get_logger
 from generation.rag_pipeline import RAGPipeline
+
+logger = get_logger(__name__)
+settings = get_settings()
 
 
 # ==========================================
@@ -59,7 +72,7 @@ with st.sidebar:
         st.rerun()
 
     if os.path.exists(
-        "vectorstore/faiss_index.bin"
+        settings.faiss_index_path
     ):
 
         if st.button(
@@ -76,8 +89,11 @@ with st.sidebar:
                 st.success(
                     "Vector Database Loaded!"
                 )
+            except VectorStoreNotFoundError as exc:
+                st.warning(str(exc))
             except Exception as exc:
-                st.error(f"Could not load Vector DB: {exc}")
+                logger.exception("Unexpected error loading saved vector store.")
+                st.error("Unable to load the saved vector database. Please re-upload and process your PDFs.")
 
     st.divider()
 
@@ -159,20 +175,33 @@ if uploaded_files:
             "Processing PDF files..."
         ):
 
-            rag = RAGPipeline()
+            try:
+                rag = RAGPipeline()
 
-            rag.process_pdfs(
-                pdf_paths,
-                filenames=filenames,
-            )
+                rag.process_pdfs(
+                    pdf_paths,
+                    filenames=filenames,
+                )
 
-            st.session_state.rag = rag
+                st.session_state.rag = rag
 
-            st.session_state.messages = []
+                st.session_state.messages = []
 
-        st.success(
-            "PDFs processed successfully!"
-        )
+                st.success(
+                    "PDFs processed successfully!"
+                )
+            except (PDFExtractionError, EmptyDocumentError) as exc:
+                st.error(str(exc))
+            except Exception:
+                logger.exception("Unexpected error processing PDFs.")
+                st.error("An unexpected error occurred while processing the PDFs. Please check the files and try again.")
+            finally:
+                for path in pdf_paths:
+                    if os.path.exists(path):
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
 
 # ==========================================
 # CHAT INTERFACE
@@ -229,15 +258,26 @@ if "rag" in st.session_state:
             "Generating Answer..."
         ):
 
-            result = (
-                st.session_state.rag.answer_question(
-                    question
+            try:
+                result = (
+                    st.session_state.rag.answer_question(
+                        question
+                    )
                 )
-            )
 
-            answer = result.answer
+                answer = result.answer
 
-            sources = result.sources
+                sources = result.sources
+            except ValidationError as exc:
+                answer = f"⚠️ Invalid question: {exc.errors()[0]['msg']}"
+                sources = []
+            except RAGError as exc:
+                answer = f"⚠️ {exc}"
+                sources = []
+            except Exception:
+                logger.exception("Unexpected error answering question.")
+                answer = "⚠️ An unexpected error occurred while generating the answer. Please try again."
+                sources = []
 
         # Store Assistant Message
 
@@ -270,7 +310,9 @@ if "rag" in st.session_state:
                     st.markdown(
                         f"### Source {i} — `{source.chunk.filename}` (Page {source.chunk.page})"
                     )
-                    st.caption(f"Chunk ID: `{source.chunk.chunk_id}` | Score: `{source.score:.4f}`")
+                    st.caption(
+                        f"Chunk ID: `{source.chunk.chunk_id}` | Distance: `{source.score:.4f}` (lower = closer)"
+                    )
 
                     text = source.chunk.text
                     preview = text[:500]

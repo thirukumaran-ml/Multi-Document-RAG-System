@@ -16,6 +16,7 @@ class Chunk(BaseModel):
     """A text chunk extracted from a specific PDF page with stable identity."""
 
     chunk_id: str
+    document_id: str = Field(default="")
     filename: str
     page: int = Field(ge=1)
     text: str
@@ -26,6 +27,11 @@ class Chunk(BaseModel):
     def validate_non_empty_strings(cls, value: str, info) -> str:
         return _strip_and_require_non_empty(value, info.field_name)
 
+    @field_validator("document_id")
+    @classmethod
+    def strip_document_id(cls, value: str) -> str:
+        return value.strip()
+
     @model_validator(mode="after")
     def populate_char_count(self) -> "Chunk":
         if self.char_count == 0:
@@ -33,8 +39,16 @@ class Chunk(BaseModel):
         return self
 
     @classmethod
-    def make_id(cls, filename: str, page: int, index: int) -> str:
-        """Build a deterministic chunk ID in the form '{filename}::p{page}::c{index}'."""
+    def make_id(
+        cls,
+        filename: str,
+        page: int,
+        index: int,
+        document_id: str = "",
+    ) -> str:
+        """Build a deterministic chunk ID, including document_id when provided."""
+        if document_id:
+            return f"{filename}::{document_id}::p{page}::c{index}"
         return f"{filename}::p{page}::c{index}"
 
 

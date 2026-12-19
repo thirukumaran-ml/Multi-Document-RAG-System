@@ -4,6 +4,8 @@ import os
 import time
 
 from core.config import get_settings
+from core.exceptions import EmptyDocumentError, LLMError, RateLimitError
+from core.logging import get_logger
 from core.schemas import AnswerResponse, Chunk, QueryRequest, RetrievedChunk
 from generation.llm import extract_text, load_llm
 from generation.prompts import build_prompt
@@ -17,6 +19,19 @@ from retrieval.vector_store import (
     load_faiss_index,
     save_chunks,
     save_faiss_index,
+)
+
+logger = get_logger(__name__)
+
+_TRANSIENT_MARKERS = (
+    "429",
+    "500",
+    "503",
+    "resource_exhausted",
+    "unavailable",
+    "deadline_exceeded",
+    "timeout",
+    "connection",
 )
 
 
@@ -49,18 +64,22 @@ class RAGPipeline:
             chunks = split_pages(pages)
             all_chunks.extend(chunks)
 
-        self.chunks = all_chunks
-
-        if not self.chunks:
+        if not all_chunks:
+            self.chunks = []
             self.index = None
-            return
+            raise EmptyDocumentError(
+                "No extractable text was found in the uploaded PDF(s). "
+                "Scanned or image-only PDFs are not supported."
+            )
 
+        self.chunks = all_chunks
         embeddings = self.embedding_model.encode([c.text for c in self.chunks])
         self.index = create_faiss_index(embeddings)
 
         os.makedirs(self.settings.vectorstore_dir, exist_ok=True)
         save_faiss_index(self.index, self.settings.faiss_index_path)
         save_chunks(self.chunks, self.settings.chunks_path)
+        logger.info("Processed %d PDF(s) into %d chunk(s).", len(pdf_paths), len(self.chunks))
 
     # ==========================================
     # LOAD SAVED VECTOR STORE
@@ -70,6 +89,41 @@ class RAGPipeline:
         """Load persisted FAISS index and JSON chunk metadata from disk."""
         self.index = load_faiss_index(self.settings.faiss_index_path)
         self.chunks = load_chunks(self.settings.chunks_path)
+        logger.info("Loaded vector store with %d chunk(s).", len(self.chunks))
+
+    # ==========================================
+    # LLM INVOCATION WITH RETRIES
+    # ==========================================
+
+    def _invoke_with_retry(self, prompt: str, max_attempts: int = 3) -> str:
+        """Invoke the LLM with exponential backoff on transient errors."""
+        last_exc: Exception | None = None
+
+        for attempt in range(1, max_attempts + 1):
+            try:
+                response = self.llm.invoke(prompt)
+                return extract_text(response.content)
+            except Exception as exc:
+                last_exc = exc
+                msg_lower = str(exc).lower()
+                is_transient = any(marker in msg_lower for marker in _TRANSIENT_MARKERS)
+
+                if not is_transient or attempt == max_attempts:
+                    break
+
+                delay = 2 ** (attempt - 1)
+                logger.warning(
+                    "Transient LLM error on attempt %d/%d; retrying in %ds.",
+                    attempt,
+                    max_attempts,
+                    delay,
+                )
+                time.sleep(delay)
+
+        error_text = str(last_exc) if last_exc else "Unknown LLM error"
+        if "RESOURCE_EXHAUSTED" in error_text.upper() or "429" in error_text:
+            raise RateLimitError(error_text) from last_exc
+        raise LLMError(error_text) from last_exc
 
     # ==========================================
     # QUESTION ANSWERING
@@ -100,20 +154,23 @@ class RAGPipeline:
         prompt = build_prompt(context=context, question=request.question)
 
         try:
-            response = self.llm.invoke(prompt)
-            answer = extract_text(response.content)
-        except Exception as e:
-            error_message = str(e)
-            if "RESOURCE_EXHAUSTED" in error_message and retrieved_chunks:
+            answer = self._invoke_with_retry(prompt)
+        except RateLimitError:
+            logger.warning("Gemini API quota exceeded; returning top-1 chunk fallback.")
+            if retrieved_chunks:
                 answer = (
                     "⚠️ Gemini API quota exceeded.\n\n"
                     "Showing the most relevant retrieved content instead:\n\n"
                     f"{retrieved_chunks[0].chunk.text}"
                 )
             else:
-                answer = f"⚠️ Error generating answer.\n\n{error_message}"
+                answer = "⚠️ Gemini API quota exceeded. Please try again later."
+        except LLMError as exc:
+            logger.error("LLM generation failed: %s", exc)
+            answer = "⚠️ Unable to generate an answer right now due to an LLM service error. Please try again."
 
         latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
+        logger.info("Answered query in %.2f ms using %d source chunk(s).", latency_ms, len(retrieved_chunks))
 
         return AnswerResponse(
             answer=answer,
