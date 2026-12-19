@@ -1,6 +1,7 @@
 import streamlit as st
 import tempfile
 import os
+import uuid
 
 # Propagate Streamlit Secrets into environment variables before loading settings
 try:
@@ -18,11 +19,45 @@ from core.exceptions import (
     RAGError,
     VectorStoreNotFoundError,
 )
+from agents.graph import build_agent_graph, run_agent
 from core.logging import get_logger
-from generation.rag_pipeline import RAGPipeline
+from generation.rag_pipeline import RAGPipeline, build_retrieval_strategy
+from retrieval.embeddings import load_embedding_model
+from retrieval.reranker import CrossEncoderReranker
 
 logger = get_logger(__name__)
 settings = get_settings()
+
+
+@st.cache_resource
+def get_cached_embedding_model():
+    return load_embedding_model(settings.embedding_model)
+
+
+@st.cache_resource
+def get_cached_reranker():
+    return CrossEncoderReranker(settings.reranker_model)
+
+
+def _get_or_build_agent_graph(rag: RAGPipeline):
+    if "agent_graph" not in st.session_state:
+        mode = settings.agent_retrieval_mode
+        reranker = get_cached_reranker() if mode == "hybrid_rerank" else None
+        retrieve_fn = build_retrieval_strategy(
+            mode=mode,
+            embedding_model=rag.embedding_model,
+            index=rag.index,
+            chunks=rag.chunks,
+            settings=settings,
+            bm25_index=rag.bm25_index,
+            reranker=reranker,
+        )
+        st.session_state.agent_graph = build_agent_graph(
+            llm=rag.llm,
+            retrieve_fn=retrieve_fn,
+            settings=settings,
+        )
+    return st.session_state.agent_graph
 
 
 # ==========================================
@@ -41,6 +76,9 @@ st.set_page_config(
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
+
+if "thread_id" not in st.session_state:
+    st.session_state.thread_id = uuid.uuid4().hex
 
 # ==========================================
 # HEADER
@@ -65,9 +103,12 @@ with st.sidebar:
 
     st.header("⚙️ Controls")
 
+    agentic_mode = st.toggle("Agentic mode", value=True)
+
     if st.button("🗑 Clear Chat"):
 
         st.session_state.messages = []
+        st.session_state.thread_id = uuid.uuid4().hex
 
         st.rerun()
 
@@ -80,11 +121,15 @@ with st.sidebar:
         ):
 
             try:
-                rag = RAGPipeline()
+                rag = RAGPipeline(
+                    embedding_model=get_cached_embedding_model(),
+                    settings=settings,
+                )
 
                 rag.load_vectorstore()
 
                 st.session_state.rag = rag
+                st.session_state.pop("agent_graph", None)
 
                 st.success(
                     "Vector Database Loaded!"
@@ -176,7 +221,10 @@ if uploaded_files:
         ):
 
             try:
-                rag = RAGPipeline()
+                rag = RAGPipeline(
+                    embedding_model=get_cached_embedding_model(),
+                    settings=settings,
+                )
 
                 rag.process_pdfs(
                     pdf_paths,
@@ -184,8 +232,10 @@ if uploaded_files:
                 )
 
                 st.session_state.rag = rag
+                st.session_state.pop("agent_graph", None)
 
                 st.session_state.messages = []
+                st.session_state.thread_id = uuid.uuid4().hex
 
                 st.success(
                     "PDFs processed successfully!"
@@ -258,12 +308,26 @@ if "rag" in st.session_state:
             "Generating Answer..."
         ):
 
+            trace = None
+            attempts = None
+            llm_calls = None
             try:
-                result = (
-                    st.session_state.rag.answer_question(
-                        question
+                if agentic_mode:
+                    graph = _get_or_build_agent_graph(st.session_state.rag)
+                    result = run_agent(
+                        question=question,
+                        thread_id=st.session_state.thread_id,
+                        graph=graph,
                     )
-                )
+                    trace = result.trace
+                    attempts = result.attempts
+                    llm_calls = result.llm_calls
+                else:
+                    result = (
+                        st.session_state.rag.answer_question(
+                            question
+                        )
+                    )
 
                 answer = result.answer
 
@@ -327,6 +391,16 @@ if "rag" in st.session_state:
                     st.write(
                         preview
                     )
+
+            if trace:
+                with st.expander("🧭 Agent trace"):
+                    st.caption(
+                        f"Attempts (rewrites): `{attempts}` | LLM calls: `{llm_calls}`"
+                    )
+                    for step in trace:
+                        st.markdown(
+                            f"- **`{step.get('node')}`** ({step.get('elapsed_ms')} ms): {step.get('info')}"
+                        )
 
 # ==========================================
 # FOOTER
