@@ -11,6 +11,13 @@ venv/
 
 vectorstore/
 vectorstore_baseline/
+vectorstore_eval_*/
+
+# Evaluation corpus and outputs (keep baseline_report.md)
+evaluation/corpus/
+evaluation/results/*
+!evaluation/results/baseline_report.md
+evaluation/benchmark_draft.json
 
 # Python Cache
 
