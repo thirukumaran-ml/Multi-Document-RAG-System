@@ -137,6 +137,29 @@ pytest -v
 
 ---
 
+## 📊 Evaluation
+
+1. **Corpus:** Place benchmark PDFs in `evaluation/corpus/` (gitignored; used alongside `data/Sample.pdf`). On load, `evaluation/benchmark.json` verifies every PDF's SHA-256 hash.
+2. **Draft & Validate Benchmark:**
+   ```bash
+   python -m evaluation.benchmark draft      # writes evaluation/benchmark_draft.json
+   python -m evaluation.benchmark validate   # writes approved items to evaluation/benchmark.json
+   ```
+3. **Run Evaluation & Generate Report:**
+   ```bash
+   python -m evaluation.run_eval run --config baseline --split dev --top-k 5
+   python -m evaluation.run_eval run --config new_vector --split dev --top-k 5
+   python -m evaluation.run_eval report
+   ```
+4. **Outputs (`evaluation/results/`):**
+   - `<config>_<split>.csv` & `<config>_<split>_meta.json` — per-question metrics, latencies, and run metadata.
+   - `baseline_report.md` — summary tables and reading guide.
+   - `manual_check.csv` — 10 sampled `dev` questions; fill the `correctness` column with `0` (wrong), `1` (partial), or `2` (correct).
+5. **Caching & Resuming:** Every LLM response is cached per question in `evaluation/results/cache_<config>.json`. Re-running `run` skips completed questions and resumes only missing or errored items.
+6. **Governance Rules:** `evaluation/benchmark.json` is **frozen** (changes require a new version and owner approval), and the `test` split must **not** be used for tuning.
+
+---
+
 ## 📸 Application Features
 
 * Upload multiple PDF documents
