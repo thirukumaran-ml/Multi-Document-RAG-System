@@ -192,7 +192,7 @@ def validate_benchmark(source_path: Path = DRAFT_PATH) -> None:
         seen_q.add(nq)
         if item.category == "unanswerable" and item.gold_evidence:
             errors.append(f"{item.id}: unanswerable item must have empty gold_evidence")
-        if item.category != "unanswerable" and not item.gold_evidence:
+        if item.category in ("single_doc", "multi_doc") and not item.gold_evidence:
             errors.append(f"{item.id}: {item.category} item requires gold_evidence")
         for ev in item.gold_evidence:
             if ev.filename not in doc_texts:

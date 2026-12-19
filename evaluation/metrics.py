@@ -1,4 +1,4 @@
-"""Pure retrieval and abstention evaluation metrics (no I/O)."""
+"""Pure retrieval, abstention, and clarification evaluation metrics (no I/O)."""
 
 import re
 
@@ -14,6 +14,23 @@ _ABSTENTION_PHRASES = (
     "does not contain",
     "not in the context",
     "not in the provided document",
+)
+
+_CLARIFICATION_PHRASES = (
+    "could you clarify",
+    "please clarify",
+    "please specify",
+    "can you specify",
+    "which one",
+    "which model",
+    "which algorithm",
+    "which method",
+    "what do you mean by",
+    "more context",
+    "more specific",
+    "ambiguous",
+    "underspecified",
+    "referring to",
 )
 
 
@@ -97,6 +114,12 @@ def is_abstention(answer: str) -> bool:
     return any(phrase in norm for phrase in _ABSTENTION_PHRASES)
 
 
+def is_clarification(answer: str) -> bool:
+    """Heuristic check for whether an answer asks the user to clarify an ambiguous query."""
+    norm = normalize_text(answer)
+    return any(phrase in norm for phrase in _CLARIFICATION_PHRASES)
+
+
 def evaluate_question(
     category: str,
     gold_snippets: list[str],
@@ -104,9 +127,15 @@ def evaluate_question(
     answer: str,
     overlap_threshold: float = 0.8,
 ) -> dict[str, float | bool | None]:
-    """Compute per-question retrieval metrics (skipped for unanswerable) and abstention."""
-    if category == "unanswerable":
-        return {
+    """Compute per-question metrics.
+
+    Evidence-dependent retrieval metrics are skipped (returned as ``None``)
+    whenever ``gold_snippets`` is empty or ``category == "unanswerable"``.
+    """
+    skip_retrieval = category == "unanswerable" or not gold_snippets
+
+    if skip_retrieval:
+        retrieval_metrics: dict[str, float | None] = {
             "hit_1": None,
             "hit_3": None,
             "hit_5": None,
@@ -114,16 +143,20 @@ def evaluate_question(
             "recall_3": None,
             "recall_5": None,
             "mrr": None,
-            "abstained": is_abstention(answer),
+        }
+    else:
+        retrieval_metrics = {
+            "hit_1": hit_at_k(gold_snippets, retrieved_chunks, 1, overlap_threshold),
+            "hit_3": hit_at_k(gold_snippets, retrieved_chunks, 3, overlap_threshold),
+            "hit_5": hit_at_k(gold_snippets, retrieved_chunks, 5, overlap_threshold),
+            "recall_1": recall_at_k(gold_snippets, retrieved_chunks, 1, overlap_threshold),
+            "recall_3": recall_at_k(gold_snippets, retrieved_chunks, 3, overlap_threshold),
+            "recall_5": recall_at_k(gold_snippets, retrieved_chunks, 5, overlap_threshold),
+            "mrr": reciprocal_rank(gold_snippets, retrieved_chunks, overlap_threshold),
         }
 
     return {
-        "hit_1": hit_at_k(gold_snippets, retrieved_chunks, 1, overlap_threshold),
-        "hit_3": hit_at_k(gold_snippets, retrieved_chunks, 3, overlap_threshold),
-        "hit_5": hit_at_k(gold_snippets, retrieved_chunks, 5, overlap_threshold),
-        "recall_1": recall_at_k(gold_snippets, retrieved_chunks, 1, overlap_threshold),
-        "recall_3": recall_at_k(gold_snippets, retrieved_chunks, 3, overlap_threshold),
-        "recall_5": recall_at_k(gold_snippets, retrieved_chunks, 5, overlap_threshold),
-        "mrr": reciprocal_rank(gold_snippets, retrieved_chunks, overlap_threshold),
-        "abstained": None,
+        **retrieval_metrics,
+        "abstained": is_abstention(answer) if category == "unanswerable" else None,
+        "clarification_requested": is_clarification(answer) if category == "ambiguous" else None,
     }

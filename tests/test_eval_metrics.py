@@ -6,6 +6,7 @@ from evaluation.metrics import (
     evaluate_question,
     hit_at_k,
     is_abstention,
+    is_clarification,
     is_snippet_hit,
     recall_at_k,
     reciprocal_rank,
@@ -89,3 +90,31 @@ def test_unanswerable_skips_retrieval_and_checks_abstention():
         answer="The capital of Mars is New Ares.",
     )
     assert res_hallucinate["abstained"] is False
+    assert res_hallucinate["clarification_requested"] is None
+
+
+def test_ambiguous_skips_empty_evidence_and_checks_clarification():
+    assert is_clarification("Could you clarify which learning model you are referring to?") is True
+    assert is_clarification("Supervised learning uses labeled training data.") is False
+
+    res_clarify = evaluate_question(
+        category="ambiguous",
+        gold_snippets=[],
+        retrieved_chunks=["some chunk"],
+        answer="Could you please specify which algorithm you mean?",
+    )
+    assert res_clarify["hit_1"] is None
+    assert res_clarify["recall_5"] is None
+    assert res_clarify["mrr"] is None
+    assert res_clarify["abstained"] is None
+    assert res_clarify["clarification_requested"] is True
+
+    res_with_evidence = evaluate_question(
+        category="ambiguous",
+        gold_snippets=["supervised learning uses labeled data"],
+        retrieved_chunks=["supervised learning uses labeled data"],
+        answer="Supervised learning uses labeled data.",
+    )
+    assert res_with_evidence["hit_1"] == 1.0
+    assert res_with_evidence["mrr"] == 1.0
+    assert res_with_evidence["clarification_requested"] is False

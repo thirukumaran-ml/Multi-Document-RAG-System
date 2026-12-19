@@ -18,6 +18,7 @@ evaluation/corpus/
 evaluation/results/*
 !evaluation/results/baseline_report.md
 evaluation/benchmark_draft.json
+evaluation/review.md
 
 # Python Cache
 
