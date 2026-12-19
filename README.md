@@ -129,6 +129,26 @@ GOOGLE_API_KEY=your_google_api_key_here
 streamlit run app.py
 ```
 
+## 🤖 Agentic Mode
+
+Toggle **Agentic mode** in the Streamlit sidebar (enabled by default). When disabled, the app uses the single-pass `RAGPipeline`.
+
+```mermaid
+flowchart LR
+    S((START)) --> R[route_and_condense]
+    R -->|needs_retrieval=false| D[direct_answer] --> E((END))
+    R -->|needs_retrieval=true| RET[retrieve]
+    RET --> G[grade]
+    G -->|sufficient=true| GEN[generate] --> E
+    G -->|insufficient & attempts < max| RW[rewrite_query]
+    RW -->|new query| RET
+    RW -->|duplicate query| ABS[abstain]
+    G -->|insufficient & attempts >= max| ABS --> E
+```
+
+- **Default Settings (`core/config.py`):** `AGENT_MAX_ATTEMPTS=2` (max query rewrites), `AGENT_HISTORY_WINDOW=4` (last 4 turns via LangGraph `MemorySaver`), `AGENT_RETRIEVAL_MODE=hybrid_rerank`.
+- **Agent Trace:** Expand **🧭 Agent trace** under any answer to inspect each node, elapsed time, rewritten queries, grader reason, attempt count, and total LLM calls.
+
 ## 🔍 Retrieval Modes
 
 Set `RETRIEVAL_MODE` in `.env` (default: `vector`):
