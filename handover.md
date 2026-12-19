@@ -433,3 +433,15 @@ GOOGLE_API_KEY=your_google_gemini_api_key_here
   3. [utils/llm.py](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/utils/llm.py) — Gemini configuration and secret loading.
   4. [utils/vector_store.py](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/utils/vector_store.py) and [utils/retriever.py](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/utils/retriever.py) — Indexing and search mechanics.
   5. [requirements.txt](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/requirements.txt) — Exact pinned environment.
+
+---
+
+## 14. Phase 1 Changes (Foundation Upgrade)
+
+On branch `agentic-rag-upgrade`, the project foundation was refactored while preserving baseline behavior:
+
+- **Packaging & Config:** Converted `requirements.txt` from UTF-16LE to UTF-8, added `requirements-dev.txt` (`pytest==9.2.0`), added `.env.example`, and centralized settings in `core/config.py` (`pydantic-settings`). `st.secrets` handling was moved exclusively to `app.py`.
+- **Modular Structure & Frozen Baseline:** Split `utils/` into `core/`, `ingestion/`, `retrieval/`, `generation/`, plus Phase 2/4/6 placeholders (`evaluation/`, `agents/`, `guardrails/`) and `tests/`. The original pipeline from `backup-original-rag` is frozen in `baseline/` (using `vectorstore_baseline/` and `chunks.pkl` with whole-text chunking as the Phase 8 control, tagged `v0-baseline-refactored`).
+- **Metadata-Aware Per-Page Chunking & JSON Persistence:** `ingestion/pdf_loader.py` and `ingestion/text_splitter.py` now extract and chunk **per page** (rather than whole-document concatenation), attaching `document_id` (first 8 chars of SHA-256), `filename`, `page`, and a stable `chunk_id` (`{filename}::{document_id}::p{page}::c{index}`). `retrieval/vector_store.py` persists chunks as `vectorstore/chunks.json` and raises `VectorStoreNotFoundError` if legacy `chunks.pkl` is encountered.
+- **Schemas, Error Handling, Logging & DI:** Added Pydantic models in `core/schemas.py`, custom exceptions in `core/exceptions.py`, standard Python logging in `core/logging.py`, Gemini content-block normalization (`extract_text`), exponential-backoff retries (max 3) on transient LLM errors, and constructor dependency injection in `generation/rag_pipeline.py`.
+- **Testing:** Added an offline `pytest` suite (`tests/`) covering config, schemas, PDF loading, vector store persistence, LLM retries, pipeline DI, and `baseline/` isolation.

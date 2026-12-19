@@ -82,47 +82,57 @@ Answer + Sources
 
 ```text
 PDF Question Answering System (RAG)
-
-├── app.py
-├── requirements.txt
+├── app.py                  # Streamlit application entry point
+├── requirements.txt        # Pinned runtime dependencies (UTF-8)
+├── requirements-dev.txt    # Runtime + pytest test dependencies
+├── .env.example            # Environment variable template
 ├── README.md
-
-├── utils
-│   ├── pdf_loader.py
-│   ├── text_splitter.py
-│   ├── embeddings.py
-│   ├── vector_store.py
-│   ├── retriever.py
-│   ├── prompts.py
-│   ├── llm.py
-│   └── rag_pipeline.py
-
-├── data
-└── vectorstore
+├── handover.md
+├── core/                   # Config, Pydantic schemas, logging, exceptions
+├── ingestion/              # Metadata-aware PDF loading and per-page chunking
+├── retrieval/              # Embeddings, FAISS + JSON vector store, retriever
+├── generation/             # Gemini LLM loader, prompts, DI-enabled RAGPipeline
+├── baseline/               # Frozen original pipeline (whole-text chunking, control)
+├── evaluation/             # Phase 2 placeholder
+├── agents/                 # Phase 4 placeholder
+├── guardrails/             # Phase 6 placeholder
+├── tests/                  # Automated pytest suite (mocked, offline)
+├── data/
+└── vectorstore/
 ```
 
 ## ⚙️ Installation
 
 ```bash
 git clone <repository-url>
-
-cd PDF-Question-Answering-System-RAG
-
+cd "PDF Question Answering System (RAG)"
 pip install -r requirements.txt
+# For development / running tests:
+pip install -r requirements-dev.txt
 ```
 
 ## 🔑 Environment Variables
 
-Create a `.env` file:
+Copy `.env.example` to `.env` and set your Gemini API key:
+
+```bash
+cp .env.example .env
+```
 
 ```env
-GOOGLE_API_KEY=your_api_key_here
+GOOGLE_API_KEY=your_google_api_key_here
 ```
 
 ## ▶️ Run Application
 
 ```bash
 streamlit run app.py
+```
+
+## 🧪 Run Tests
+
+```bash
+pytest -v
 ```
 
 ---
