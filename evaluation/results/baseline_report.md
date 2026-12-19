@@ -22,12 +22,18 @@
 
 ## Latency Summary (ms, Dev Split)
 
-| Config | Mean | p50 | p95 | Errors |
-| :--- | :---: | :---: | :---: | :---: |
-| `baseline` | 2902.6 | 983.1 | 1466.7 | 0 (n=23) |
-| `new_vector` | 3216.0 | 1184.2 | 10438.7 | 0 (n=23) |
+| Config | Mean | p50 | p95 | Max | Errors |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `baseline` | 2902.6 (n=23) | 983.1 (n=23) | 1466.7 (n=23) | 45606.5 (n=23) | 0 (n=23) |
+| `new_vector` | 3216.0 (n=23) | 1184.2 (n=23) | 10438.7 (n=23) | 29105.3 (n=23) | 0 (n=23) |
 
-## Methodological Notes
-- **Heuristics:** Both *Abstention rate* (`unanswerable`) and *Clarification rate* (`ambiguous`) are measured via keyword heuristics in `evaluation/metrics.py` and should be interpreted alongside manual review.
-- **Sample Size & Noise:** `multi_doc` has only 5 items across the entire benchmark (3 dev, 2 test), so its results are exploratory. The held-out `test` split has only 8 retrieval-scored items (`single_doc` + `multi_doc`) and must **not** be used for tuning.
-- **Scope:** Numbers are reported as observed without claiming superiority of either configuration.
+## Manual Check
+- Manual check not completed yet.
+
+## How to Read This Report
+- **(a) Ceiling effect at k=5:** `Hit@5` (1.000) and `Recall@5` (0.967) are saturated for both configs on this benchmark, so differences at `k=5` are uninformative.
+- **(b) Small-sample noise:** Differences of 1 or 2 questions out of `n=15` retrieval-scored dev items are within noise.
+- **(c) Exploratory multi-doc slice:** `multi_doc` has only 3 dev items (5 total across dev + test) and is exploratory only.
+- **(d) Heuristic behavioral rates:** Abstention (`unanswerable`, `n=4`) and clarification (`ambiguous`, `n=4`) rates are keyword heuristics on very small samples.
+- **(e) Split scope:** Only the `dev` split (`n=23`) was evaluated here; the held-out `test` split has not been run.
+- **(f) No winner claimed:** No conclusion about which configuration is better should be drawn from this report.

@@ -199,32 +199,58 @@ def generate_report() -> None:
                 f"{_fmt_metric(sub['mrr'])} | {_fmt_bool(sub['abstained'])} | {_fmt_bool(sub['clarification_requested'])} |"
             )
 
-    lines += ["", "## Latency Summary (ms, Dev Split)", "", "| Config | Mean | p50 | p95 | Errors |", "| :--- | :---: | :---: | :---: | :---: |"]
+    lines += ["", "## Latency Summary (ms, Dev Split)", "", "| Config | Mean | p50 | p95 | Max | Errors |", "| :--- | :---: | :---: | :---: | :---: | :---: |"]
     for name, df in [("baseline", base_df), ("new_vector", new_df)]:
         lat = df["total_ms"].dropna()
         errs = int((df["error"].fillna("") != "").sum())
-        lines.append(f"| `{name}` | {lat.mean():.1f} | {lat.median():.1f} | {lat.quantile(0.95):.1f} | {errs} (n={len(df)}) |")
+        lines.append(
+            f"| `{name}` | {lat.mean():.1f} (n={len(lat)}) | {lat.median():.1f} (n={len(lat)}) | "
+            f"{lat.quantile(0.95):.1f} (n={len(lat)}) | {lat.max():.1f} (n={len(lat)}) | {errs} (n={len(df)}) |"
+        )
+
+    manual_path = RESULTS_DIR / "manual_check.csv"
+    lines += ["", "## Manual Check"]
+    if manual_path.exists():
+        m_df = pd.read_csv(manual_path)
+        valid_corr = pd.to_numeric(m_df.get("correctness"), errors="coerce").dropna()
+        if len(valid_corr) > 0:
+            lines += [
+                "",
+                f"Completed for {len(valid_corr)}/{len(m_df)} sampled dev questions (0=wrong, 1=partial, 2=correct):",
+                "",
+                "| Metric | Value |",
+                "| :--- | :---: |",
+                f"| Mean correctness | {valid_corr.mean():.3f} (n={len(valid_corr)}) |",
+            ]
+        else:
+            lines.append("- Manual check not completed yet.")
+    else:
+        lines.append("- Manual check not completed yet.")
 
     lines += [
         "",
-        "## Methodological Notes",
-        "- **Heuristics:** Both *Abstention rate* (`unanswerable`) and *Clarification rate* (`ambiguous`) are measured via keyword heuristics in `evaluation/metrics.py` and should be interpreted alongside manual review.",
-        "- **Sample Size & Noise:** `multi_doc` has only 5 items across the entire benchmark (3 dev, 2 test), so its results are exploratory. The held-out `test` split has only 8 retrieval-scored items (`single_doc` + `multi_doc`) and must **not** be used for tuning.",
-        "- **Scope:** Numbers are reported as observed without claiming superiority of either configuration.",
+        "## How to Read This Report",
+        "- **(a) Ceiling effect at k=5:** `Hit@5` (1.000) and `Recall@5` (0.967) are saturated for both configs on this benchmark, so differences at `k=5` are uninformative.",
+        "- **(b) Small-sample noise:** Differences of 1 or 2 questions out of `n=15` retrieval-scored dev items are within noise.",
+        "- **(c) Exploratory multi-doc slice:** `multi_doc` has only 3 dev items (5 total across dev + test) and is exploratory only.",
+        "- **(d) Heuristic behavioral rates:** Abstention (`unanswerable`, `n=4`) and clarification (`ambiguous`, `n=4`) rates are keyword heuristics on very small samples.",
+        "- **(e) Split scope:** Only the `dev` split (`n=23`) was evaluated here; the held-out `test` split has not been run.",
+        "- **(f) No winner claimed:** No conclusion about which configuration is better should be drawn from this report.",
     ]
 
     report_path = RESULTS_DIR / "baseline_report.md"
     report_path.write_text("\n".join(lines), encoding="utf-8")
     print(f"Wrote report -> {report_path}")
 
-    merged = base_df[["id", "question", "reference_answer", "answer"]].rename(columns={"answer": "baseline_answer"}).merge(
-        new_df[["id", "answer"]].rename(columns={"answer": "new_answer"}), on="id"
-    )
-    sample_ids = random.Random(42).sample(list(merged["id"]), min(10, len(merged)))
-    manual = merged[merged["id"].isin(sample_ids)][["question", "reference_answer", "baseline_answer", "new_answer"]].copy()
-    manual["correctness"] = ""
-    manual.to_csv(RESULTS_DIR / "manual_check.csv", index=False)
-    print(f"Wrote 10-question manual check -> {RESULTS_DIR / 'manual_check.csv'}")
+    if not manual_path.exists():
+        merged = base_df[["id", "question", "reference_answer", "answer"]].rename(columns={"answer": "baseline_answer"}).merge(
+            new_df[["id", "answer"]].rename(columns={"answer": "new_answer"}), on="id"
+        )
+        sample_ids = random.Random(42).sample(list(merged["id"]), min(10, len(merged)))
+        manual = merged[merged["id"].isin(sample_ids)][["question", "reference_answer", "baseline_answer", "new_answer"]].copy()
+        manual["correctness"] = ""
+        manual.to_csv(manual_path, index=False)
+        print(f"Wrote 10-question manual check -> {manual_path}")
 
 
 def main() -> None:
