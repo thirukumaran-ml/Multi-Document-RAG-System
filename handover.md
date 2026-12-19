@@ -519,3 +519,36 @@ On branch `agentic-rag-upgrade`, the project foundation was refactored while pre
 ### Next Steps
 1. Owner decides when to run the frozen `test` split once across all configs together (no selecting a "best" config from test results).
 2. Begin **Phase 4 (LangGraph agentic workflow)**.
+
+---
+
+## 17. Phase 4: Agentic RAG with LangGraph
+
+### What Was Built
+- **Prompts (`agents/prompts.py`):** Strict prompts for `route_and_condense`, `grade`, `rewrite_query` (JSON-only for route/grade), `direct_answer`, and `generate` (with `[filename, p.N]` citations and data-only instruction).
+- **Graph (`agents/graph.py`):** LangGraph state machine (`AgentState`) using `MemorySaver` checkpointing keyed by `thread_id`, nodes `route_and_condense -> direct_answer | retrieve -> grade -> generate | rewrite_query | abstain`, transient-error retries (max 3), JSON parse fallbacks, duplicate-rewrite guard, per-step `trace`, and `llm_calls` counter. Exposes `run_agent(question, thread_id, graph) -> AnswerResponse`.
+- **Config & Schema:** Added `AGENT_MAX_ATTEMPTS` (`2`), `AGENT_HISTORY_WINDOW` (`4`), and `AGENT_RETRIEVAL_MODE` (`hybrid_rerank`) in `core/config.py`; added optional `trace`, `attempts`, `llm_calls`, `standalone_query`, `abstained` fields to `AnswerResponse` in `core/schemas.py`.
+- **Streamlit UI (`app.py`):** Added **Agentic mode** toggle, `st.cache_resource` caching for embedding and cross-encoder models, session `thread_id`, and **🧭 Agent trace** expander.
+- **Tests (`tests/test_agent_graph.py`):** Mock-only tests covering chitchat routing, history condensation, single-pass generation, rewrite-then-generate, max-attempts abstention, duplicate-rewrite abstention, and JSON parse fallbacks.
+- **Evaluation:** Extended `evaluation/run_eval.py` with config `agentic` (single-turn dev split, cached in `evaluation/results/cache_agentic.json`) and generated `evaluation/results/manual_check_agentic.csv`.
+
+### Fixed Settings (Set Before Viewing Dev Results)
+- `max_attempts = 2` (max query rewrites), `history_window = 4` turns, grader evaluates top `5` retrieved chunks, `agent_retrieval_mode = hybrid_rerank` (design decision, not tuned on dev results).
+
+### Phase 4 Dev Results (`evaluation/results/baseline_report.md`)
+
+| Config | Hit@1 | Hit@3 | Hit@5 | Recall@3 | MRR | Abstain (unans, heuristic) | Abstain (unans, agent) | Clarify (ambig, heuristic) | Mean Attempts | Mean LLM Calls | Total Mean / p50 / p95 / Max (ms) | Errors |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `new_vector` | 0.733 (n=15) | 0.867 (n=15) | 1.000 (n=15) | 0.789 (n=15) | 0.822 (n=15) | 1.000 (n=4) | N/A (n=0) | 0.250 (n=4) | 0.00 | 1.00 | 3216.0 / 1184.2 / 10438.7 / 29105.3 (n=23) | 0 (n=23) |
+| `agentic` | 0.733 (n=15) | 0.800 (n=15) | 0.933 (n=15) | 0.744 (n=15) | 0.797 (n=15) | 0.000 (n=4) | 1.000 (n=4) | 0.000 (n=4) | 0.74 | 4.22 | 15570.3 / 8798.8 / 49902.9 / 56348.2 (n=23) | 0 (n=23) |
+
+### Caveats & Known Issues
+- **Abstention heuristic mismatch:** The agent abstained on `4/4` (`1.000`) unanswerable dev items (`agent_abstained=True`), but `evaluation/metrics.py`'s keyword heuristic scored `0.000` because `ABSTAIN_MESSAGE` (`"I could not find enough information in the uploaded documents..."`) does not contain the exact substring `"could not find the answer"`.
+- **Small sample & dev-only:** `n=15` evidence-scored dev items, `n=4` unanswerable, `n=4` ambiguous. Answer quality is not yet evaluated (RAGAS is Phase 5).
+- **Latency & cost:** `agentic` averages `4.22` LLM calls and `8.8 s` median latency per query vs `1.00` call and `1.2 s` median for `new_vector`.
+- **Transient disconnect:** `q028` hit a one-time server disconnect on the initial run and succeeded cleanly upon resuming from the cache.
+
+### Next Steps
+1. Owner reviews `manual_check.csv` and `manual_check_agentic.csv`.
+2. Begin **Phase 5 (RAGAS answer-quality evaluation)**.
+3. Run the frozen `test` split **once** at the end for all configurations together.
