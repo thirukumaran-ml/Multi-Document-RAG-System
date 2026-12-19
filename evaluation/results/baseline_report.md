@@ -44,12 +44,22 @@
 - `hybrid_rrf`: q009, q011, q013, q021
 - `hybrid_rerank`: q011, q021, q026
 
+## Abstention & False-Abstention Summary (Dev Split)
+
+*Heuristic abstention (`is_abstention` keyword match) and the agent's own `abstained` flag are separate measures.*
+
+| Config | Abstention on Unanswerable (heuristic) | Abstention on Unanswerable (agent flag) | False Abstention on Answerable (heuristic) | False Abstention on Answerable (agent flag) |
+| :--- | :---: | :---: | :---: | :---: |
+| `baseline` | 1.000 (n=4) | N/A (n=0) | 0.067 (n=15) | N/A (n=0) |
+| `new_vector` | 1.000 (n=4) | N/A (n=0) | 0.200 (n=15) | N/A (n=0) |
+| `agentic` | 1.000 (n=4) | 1.000 (n=4) | 0.067 (n=15) | 0.067 (n=15) |
+
 ## Phase 4 Agentic (Dev Split)
 
 | Config | Hit@1 | Hit@3 | Hit@5 | Recall@3 | MRR | Abstain (unans, heuristic) | Abstain (unans, agent) | Clarify (ambig, heuristic) | Mean Attempts | Mean LLM Calls | Total Mean / p50 / p95 / Max (ms) | Errors |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `new_vector` | 0.733 (n=15) | 0.867 (n=15) | 1.000 (n=15) | 0.789 (n=15) | 0.822 (n=15) | 1.000 (n=4) | N/A (n=0) | 0.250 (n=4) | 0.00 | 1.00 | 3216.0 / 1184.2 / 10438.7 / 29105.3 (n=23) | 0 (n=23) |
-| `agentic` | 0.733 (n=15) | 0.800 (n=15) | 0.933 (n=15) | 0.744 (n=15) | 0.797 (n=15) | 0.000 (n=4) | 1.000 (n=4) | 0.000 (n=4) | 0.74 | 4.22 | 15570.3 / 8798.8 / 49902.9 / 56348.2 (n=23) | 0 (n=23) |
+| `agentic` | 0.733 (n=15) | 0.800 (n=15) | 0.933 (n=15) | 0.744 (n=15) | 0.797 (n=15) | 1.000 (n=4) | 1.000 (n=4) | 0.000 (n=4) | 0.74 | 4.22 | 15570.3 / 8798.8 / 49902.9 / 56348.2 (n=23) | 0 (n=23) |
 
 ## Manual Check
 - Manual check not completed yet.
@@ -61,3 +71,4 @@
 - **(d) Heuristic behavioral rates:** Abstention (`unanswerable`, `n=4`) and clarification (`ambiguous`, `n=4`) rates are keyword heuristics on very small samples.
 - **(e) Fixed settings & split scope:** Retrieval settings (`pool_size=20`, `rrf_k=60`, `top_k=5`) were fixed in advance without tuning on dev. Only the `dev` split (`n=23`) was evaluated here; the held-out `test` split has not been run.
 - **(f) No winner claimed:** Results are dev-only (`n` is small); answer quality is not measured here (RAGAS comes in Phase 5). No conclusion about which configuration is better should be drawn from dev alone.
+- **(g) Abstention trade-off:** Abstention on `unanswerable` questions is only meaningful together with false abstention on answerable ones (`single_doc` + `multi_doc`).

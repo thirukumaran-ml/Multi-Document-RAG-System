@@ -17,7 +17,7 @@ from baseline.prompts import build_prompt as baseline_build_prompt
 from baseline.rag_pipeline import RAGPipeline as BaselineRAG
 from core.config import get_settings
 from evaluation.benchmark import BENCHMARK_PATH, load_benchmark
-from evaluation.metrics import evaluate_question
+from evaluation.metrics import evaluate_question, is_abstention
 from generation.llm import extract_text
 from generation.prompts import build_prompt as new_build_prompt
 from generation.rag_pipeline import RAGPipeline as NewRAG, build_retrieval_strategy
@@ -309,8 +309,32 @@ def generate_report() -> None:
             print(f"Failed Hit@1 ({cfg}): {', '.join(ids) if ids else 'none'}")
 
     agentic_path = RESULTS_DIR / "agentic_dev.csv"
-    if agentic_path.exists():
-        ag_df = pd.read_csv(agentic_path)
+    ag_df = pd.read_csv(agentic_path) if agentic_path.exists() else None
+
+    abs_configs: list[tuple[str, pd.DataFrame]] = [("baseline", base_df), ("new_vector", new_df)]
+    if ag_df is not None:
+        abs_configs.append(("agentic", ag_df))
+
+    lines += [
+        "", "## Abstention & False-Abstention Summary (Dev Split)", "",
+        "*Heuristic abstention (`is_abstention` keyword match) and the agent's own `abstained` flag are separate measures.*", "",
+        "| Config | Abstention on Unanswerable (heuristic) | Abstention on Unanswerable (agent flag) | False Abstention on Answerable (heuristic) | False Abstention on Answerable (agent flag) |",
+        "| :--- | :---: | :---: | :---: | :---: |",
+    ]
+    for cfg_name, df in abs_configs:
+        unans = df[df["category"] == "unanswerable"]
+        ans = df[df["category"].isin(["single_doc", "multi_doc"])]
+        uh = _fmt_bool(unans["answer"].fillna("").apply(is_abstention))
+        ah = _fmt_bool(ans["answer"].fillna("").apply(is_abstention))
+        if cfg_name == "agentic" and "agent_abstained" in df.columns:
+            ua = _fmt_bool(unans["agent_abstained"])
+            aa = _fmt_bool(ans["agent_abstained"])
+        else:
+            ua = "N/A (n=0)"
+            aa = "N/A (n=0)"
+        lines.append(f"| `{cfg_name}` | {uh} | {ua} | {ah} | {aa} |")
+
+    if ag_df is not None:
         lines += [
             "", "## Phase 4 Agentic (Dev Split)", "",
             "| Config | Hit@1 | Hit@3 | Hit@5 | Recall@3 | MRR | Abstain (unans, heuristic) | Abstain (unans, agent) | Clarify (ambig, heuristic) | Mean Attempts | Mean LLM Calls | Total Mean / p50 / p95 / Max (ms) | Errors |",
@@ -320,7 +344,7 @@ def generate_report() -> None:
             rm = [_fmt_metric(df[c]) for c in ("hit_1", "hit_3", "hit_5", "recall_3", "mrr")]
             unans = df[df["category"] == "unanswerable"]
             ambig = df[df["category"] == "ambiguous"]
-            ab_h = _fmt_bool(unans["abstained"])
+            ab_h = _fmt_bool(unans["answer"].fillna("").apply(is_abstention))
             ab_a = _fmt_bool(unans["agent_abstained"]) if "agent_abstained" in df.columns else "N/A (n=0)"
             cl_h = _fmt_bool(ambig["clarification_requested"])
             att = f"{df['attempts'].dropna().mean():.2f}" if "attempts" in df.columns and len(df["attempts"].dropna()) else "0.00"
@@ -358,6 +382,7 @@ def generate_report() -> None:
         "- **(d) Heuristic behavioral rates:** Abstention (`unanswerable`, `n=4`) and clarification (`ambiguous`, `n=4`) rates are keyword heuristics on very small samples.",
         "- **(e) Fixed settings & split scope:** Retrieval settings (`pool_size=20`, `rrf_k=60`, `top_k=5`) were fixed in advance without tuning on dev. Only the `dev` split (`n=23`) was evaluated here; the held-out `test` split has not been run.",
         "- **(f) No winner claimed:** Results are dev-only (`n` is small); answer quality is not measured here (RAGAS comes in Phase 5). No conclusion about which configuration is better should be drawn from dev alone.",
+        "- **(g) Abstention trade-off:** Abstention on `unanswerable` questions is only meaningful together with false abstention on answerable ones (`single_doc` + `multi_doc`).",
     ]
 
     report_path = RESULTS_DIR / "baseline_report.md"

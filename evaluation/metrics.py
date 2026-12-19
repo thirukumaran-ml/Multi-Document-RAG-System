@@ -4,6 +4,7 @@ import re
 
 _ABSTENTION_PHRASES = (
     "could not find the answer",
+    "could not find enough information",
     "cannot find the answer",
     "not available in the context",
     "not available in the provided",

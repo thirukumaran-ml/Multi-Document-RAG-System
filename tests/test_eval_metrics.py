@@ -71,7 +71,9 @@ def test_token_overlap_threshold():
 
 def test_unanswerable_skips_retrieval_and_checks_abstention():
     assert is_abstention("I could not find the answer in the provided document.") is True
+    assert is_abstention("I could not find enough information in the uploaded documents to answer this question.") is True
     assert is_abstention("The answer is 42.") is False
+    assert is_abstention("Supervised learning uses labeled input-output pairs.") is False
 
     res_abstain = evaluate_question(
         category="unanswerable",
