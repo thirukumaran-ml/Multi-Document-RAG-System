@@ -605,3 +605,47 @@ On branch `agentic-rag-upgrade`, the project foundation was refactored while pre
 2. **Keep best attempt's evidence instead of last attempt:** Track the highest-scoring or first-sufficient chunk pool rather than overwriting `chunks` on every retry. *Trade-off:* prevents a bad rewrite from degrading final sources (e.g., `q012`/`q021`), but adds small state/scoring logic to choose which attempt wins.
 3. **Add a clarification route for ambiguous questions:** Extend `route_and_condense` to detect underspecified queries and ask a clarifying question directly. *Trade-off:* improves UX on ambiguous queries without extra LLM calls, at the risk of false positives asking for clarification on answerable short queries.
 4. **Latency reduction options:** Use a faster/lighter model for `route_and_condense` and `grade` (which account for 63 of 80 LLM calls in traces). *Trade-off:* cuts median latency and quota pressure significantly, but introduces a second model config to maintain and may reduce grading strictness.
+
+---
+
+## 19. Phase 5: LLM Evaluation with RAGAS & `agentic_v2`
+
+### What Was Built
+- **`agentic_v2` (`agents/prompts.py`, `agents/graph.py`, `evaluation/run_eval.py`):** Pre-declared fixes added as a separate config (`agentic` kept untouched):
+  1. `REWRITE_QUERY_PROMPT_V2` keeps all key terms (names, numbers, acronyms, technical terms), allows at most two synonyms/related terms, and avoids repeating any previously seen query (`seen_queries`).
+  2. Evidence selection on `abstain` returns `first_chunks` (first attempt's chunks) rather than the last failed retry.
+  - **Caveat:** Both changes were motivated by Phase 4.1 dev-set error analysis (**dev-informed**), so `agentic_v2` dev metrics are not a clean held-out comparison on `dev`.
+- **Isolated `evalenv/` (`requirements-eval.txt`):** `ragas==0.4.4` requires transitive upgrades conflicting with `testenv/` pins (e.g., `huggingface_hub` major bump `1.x -> 2.x`, `datasets` vs `fsspec==2026.4.0`, `langchain-core` `1.4.0 -> 1.9.6`). Following Option B, `testenv/` and `requirements.txt` remain untouched; `ragas==0.4.4`, `langchain-google-genai`, `sentence-transformers`, `pandas`, and `python-dotenv` are installed and pinned in `requirements-eval.txt`.
+- **Self-contained CLI (`evaluation/ragas_eval.py`):** Imports no project packages; imports `ragas` lazily so pure helpers (sample building, resume filtering, incremental CSV append, aggregation, call estimation) are unit-tested in `testenv/` (`tests/test_ragas_eval.py`). Uses local `sentence-transformers/all-MiniLM-L6-v2` embeddings (zero API embedding calls) and `ResponseRelevancy(strictness=1)` because `gemini-2.5-flash` rejects multiple candidates.
+- **Settings:** Judge model configurable via `RAGAS_JUDGE_MODEL` (default: `gemini-2.5-flash`, `temperature=0`). `unanswerable` and `ambiguous` items are excluded from RAGAS scoring.
+- **Report (`evaluation/run_eval.py`, `evaluation/results/baseline_report.md`):** Added `agentic_v2` to the agentic table (with dev-informed note), added **Phase 5 RAGAS (dev, answerable questions)** with `n`, NaN/error counts, abstained counts, optional noise check, and side-by-side manual check support.
+
+### Phase 5 Dev Results (`evaluation/results/baseline_report.md`)
+
+**Agentic Retrieval (`agentic_v2` is dev-informed):**
+
+| Config | Hit@1 | Hit@3 | Hit@5 | Recall@3 | MRR | Abstain (unans, agent) | False Abstain (ans, agent) | Mean Attempts | Mean LLM Calls | Total Mean / p50 / p95 / Max (ms) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `new_vector` | 0.733 (n=15) | 0.867 (n=15) | 1.000 (n=15) | 0.789 (n=15) | 0.822 (n=15) | N/A (n=0) | N/A (n=0) | 0.00 | 1.00 | 3216.0 / 1184.2 / 10438.7 / 29105.3 (n=23) |
+| `agentic` | 0.733 (n=15) | 0.800 (n=15) | 0.933 (n=15) | 0.744 (n=15) | 0.797 (n=15) | 1.000 (n=4) | 0.067 (n=15) | 0.74 | 4.22 | 15570.3 / 8798.8 / 49902.9 / 56348.2 (n=23) |
+| `agentic_v2` | 0.867 (n=15) | 0.867 (n=15) | 1.000 (n=15) | 0.789 (n=15) | 0.897 (n=15) | 1.000 (n=4) | 0.067 (n=15) | 0.78 | 4.30 | 14543.5 / 9959.2 / 41216.4 / 49907.9 (n=23) |
+
+**RAGAS (dev, answerable questions only):**
+
+| Config | Faithfulness | Answer Relevancy | Context Precision | Context Recall | NaN/Failed | Abstained |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `baseline` | 1.000 (n=15) | 0.654 (n=15) | 0.583 (n=15) | 0.967 (n=15) | 0 err / 0 NaN (n=15) | 0 (n=15) |
+| `new_vector` | 0.844 (n=15) | 0.549 (n=15) | 0.663 (n=15) | 0.967 (n=15) | 0 err / 0 NaN (n=15) | 0 (n=15) |
+| `agentic_v2` | 1.000 (n=3) | 0.903 (n=3) | 0.983 (n=3) | 1.000 (n=3) | 0 err / 8 NaN (n=5) | 0 (n=5) |
+
+### Caveats & Known Issues
+- **Incomplete `agentic_v2` RAGAS file on disk:** `evaluation/results/ragas_agentic_v2.csv` currently contains `5` of `15` rows (`q001, q002, q003, q004, q008`), of which `3` have non-NaN scores (`8` NaN cells). The run was interrupted by a server restart; remaining rows can be resumed later via `evalenv\Scripts\python -m evaluation.ragas_eval run --configs agentic_v2`.
+- **Self-judging bias:** `gemini-2.5-flash` judges answers generated by `gemini-2.5-flash` (self-preference risk). A different judge model is preferable when quota allows.
+- **Noisy LLM judge & small `n`:** Target `n=15` per config; judge scores are noisy, `manual_check.csv` is still unfilled (`0/10`), and the held-out `test` split has not been run. No conclusion about a best config should be drawn.
+- **Deprecated RAGAS 0.4.x imports:** `ragas.metrics` and `LangchainLLMWrapper` emit deprecation warnings in `0.4.4`; they still work cleanly in `evalenv/`.
+
+### Revised Roadmap
+- **Phase 6:** Guardrails-lite (input/output validation, prompt-injection hardening, groundedness/citation checks).
+- **Phase 7:** Monitoring-lite (structured latency, token usage, and cost logging / tracing).
+- **Phase 8:** Proportionate statistics (bootstrap CIs, paired tests, effect sizes) on the per-question CSVs plus **one** held-out `test` split run across all configs together.
+- **Phase 9:** Deployment-lite (minimal FastAPI backend, Docker, Hugging Face Spaces, optional CI).
