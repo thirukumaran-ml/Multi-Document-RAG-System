@@ -1,0 +1,217 @@
+[1mdiff --git a/agents/graph.py b/agents/graph.py[m
+[1mindex d8bfe7e9..72f70fd6 100644[m
+[1m--- a/agents/graph.py[m
+[1m+++ b/agents/graph.py[m
+[36m@@ -22,6 +22,13 @@[m [mfrom core.config import Settings, get_settings[m
+ from core.logging import get_logger[m
+ from core.schemas import AnswerResponse, RetrievedChunk[m
+ from generation.llm import extract_text[m
+[32m+[m[32mfrom guardrails.apply import ([m
+[32m+[m[32m    blocked_response,[m
+[32m+[m[32m    check_question,[m
+[32m+[m[32m    log_response,[m
+[32m+[m[32m    run_output_checks,[m
+[32m+[m[32m    screen_chunks,[m
+[32m+[m[32m)[m
+ [m
+ logger = get_logger(__name__)[m
+ [m
+[36m@@ -55,6 +62,7 @@[m [mclass AgentState(TypedDict, total=False):[m
+     abstained: bool[m
+     trace: list[dict[str, object]][m
+     llm_calls: int[m
+[32m+[m[32m    guard_flags: list[str][m
+ [m
+ [m
+ def _serialize_chunks(chunks: list[RetrievedChunk]) -> list[dict]:[m
+[36m@@ -185,10 +193,13 @@[m [mdef build_agent_graph([m
+         t0 = time.perf_counter()[m
+         query = state.get("standalone_query") or state["question"][m
+         chunks = retrieve_fn(query, top_k)[m
+[32m+[m[32m        chunks, flagged = screen_chunks(chunks, s)[m
+         serialized = _serialize_chunks(chunks)[m
+[32m+[m[32m        note = f"; dropped {len(flagged)} suspicious chunk(s)" if flagged else ""[m
+         update: dict = {[m
+             "chunks": serialized,[m
+[31m-            "trace": _trace_step(state, "retrieve", f"retrieved {len(chunks)} chunk(s) for '{query}'", t0),[m
+[32m+[m[32m            "guard_flags": list(state.get("guard_flags", [])) + flagged,[m
+[32m+[m[32m            "trace": _trace_step(state, "retrieve", f"retrieved {len(chunks)} chunk(s) for '{query}'{note}", t0),[m
+         }[m
+         if not state.get("first_chunks"):[m
+             update["first_chunks"] = serialized[m
+[36m@@ -335,21 +346,48 @@[m [mdef run_agent([m
+     question: str,[m
+     thread_id: str,[m
+     graph,[m
+[32m+[m[32m    settings: Settings | None = None,[m
+ ) -> AnswerResponse:[m
+     """Invoke the compiled LangGraph agent for a single user turn and return AnswerResponse."""[m
+[32m+[m[32m    s = settings or get_settings()[m
+     t0 = time.perf_counter()[m
+[32m+[m
+[32m+[m[32m    guard = check_question(question, s)[m
+[32m+[m[32m    if not guard.allowed:[m
+[32m+[m[32m        response = blocked_response(guard, t0)[m
+[32m+[m[32m        log_response(question, response, "agentic", s)[m
+[32m+[m[32m        return response[m
+[32m+[m
+     final_state = graph.invoke([m
+[31m-        {"question": question, "trace": [], "llm_calls": 0, "attempts": 0, "duplicate_rewrite": False},[m
+[32m+[m[32m        {[m
+[32m+[m[32m            "question": question,[m
+[32m+[m[32m            "trace": [],[m
+[32m+[m[32m            "llm_calls": 0,[m
+[32m+[m[32m            "attempts": 0,[m
+[32m+[m[32m            "duplicate_rewrite": False,[m
+[32m+[m[32m            "guard_flags": [],[m
+[32m+[m[32m        },[m
+         config={"configurable": {"thread_id": thread_id}},[m
+     )[m
+[32m+[m[32m    answer = final_state.get("answer", ABSTAIN_MESSAGE)[m
+[32m+[m[32m    sources = _deserialize_chunks(final_state.get("sources", []))[m
+[32m+[m[32m    abstained = final_state.get("abstained", False)[m
+[32m+[m
+[32m+[m[32m    guardrails: dict = {"chunk_flags": list(final_state.get("guard_flags", []))}[m
+[32m+[m[32m    if sources and not abstained:[m
+[32m+[m[32m        guardrails.update(run_output_checks(answer, sources, s, check_citations=True))[m
+[32m+[m
+     latency_ms = round((time.perf_counter() - t0) * 1000, 2)[m
+[31m-    return AnswerResponse([m
+[31m-        answer=final_state.get("answer", ABSTAIN_MESSAGE),[m
+[31m-        sources=_deserialize_chunks(final_state.get("sources", [])),[m
+[32m+[m[32m    response = AnswerResponse([m
+[32m+[m[32m        answer=answer,[m
+[32m+[m[32m        sources=sources,[m
+         latency_ms=latency_ms,[m
+         trace=final_state.get("trace", []),[m
+         attempts=final_state.get("attempts", 0),[m
+         llm_calls=final_state.get("llm_calls", 0),[m
+         standalone_query=final_state.get("standalone_query"),[m
+[31m-        abstained=final_state.get("abstained", False),[m
+[32m+[m[32m        abstained=abstained,[m
+[32m+[m[32m        guardrails=guardrails,[m
+     )[m
+[32m+[m[32m    log_response(question, response, "agentic", s)[m
+[32m+[m[32m    return response[m
+[1mdiff --git a/core/config.py b/core/config.py[m
+[1mindex 4f3f276d..47c460cc 100644[m
+[1m--- a/core/config.py[m
+[1m+++ b/core/config.py[m
+[36m@@ -9,6 +9,8 @@[m [mfrom pydantic_settings import BaseSettings, SettingsConfigDict[m
+ [m
+ class Settings(BaseSettings):[m
+     """Centralized configuration for the RAG application."""[m
+[32m+[m[32m    guardrails_enabled: bool = True[m
+[32m+[m[32m    query_log_enabled: bool = True[m
+ [m
+     model_config = SettingsConfigDict([m
+         env_file=".env",[m
+[1mdiff --git a/core/schemas.py b/core/schemas.py[m
+[1mindex 8042edf6..31c3737f 100644[m
+[1m--- a/core/schemas.py[m
+[1m+++ b/core/schemas.py[m
+[36m@@ -83,6 +83,7 @@[m [mclass QueryRequest(BaseModel):[m
+ [m
+ class AnswerResponse(BaseModel):[m
+     """Structured RAG response containing the answer, retrieved sources, and latency."""[m
+[32m+[m[32m    guardrails: dict | None = None[m
+ [m
+     answer: str[m
+     sources: list[RetrievedChunk] = Field(default_factory=list)[m
+[1mdiff --git a/generation/rag_pipeline.py b/generation/rag_pipeline.py[m
+[1mindex 4de28721..58caf292 100644[m
+[1m--- a/generation/rag_pipeline.py[m
+[1m+++ b/generation/rag_pipeline.py[m
+[36m@@ -10,6 +10,14 @@[m [mfrom core.logging import get_logger[m
+ from core.schemas import AnswerResponse, Chunk, QueryRequest, RetrievedChunk[m
+ from generation.llm import extract_text, load_llm[m
+ from generation.prompts import build_prompt[m
+[32m+[m[32mfrom guardrails.apply import ([m
+[32m+[m[32m    NO_SAFE_CONTEXT_MESSAGE,[m
+[32m+[m[32m    blocked_response,[m
+[32m+[m[32m    check_question,[m
+[32m+[m[32m    log_response,[m
+[32m+[m[32m    run_output_checks,[m
+[32m+[m[32m    screen_chunks,[m
+[32m+[m[32m)[m
+ from ingestion.pdf_loader import extract_pages_from_pdf[m
+ from ingestion.text_splitter import split_pages[m
+ from retrieval import vector_store as default_vector_store[m
+[36m@@ -218,11 +226,17 @@[m [mclass RAGPipeline:[m
+                 sources=[],[m
+             )[m
+ [m
+[32m+[m[32m        start_time = time.perf_counter()[m
+[32m+[m
+[32m+[m[32m        guard = check_question(question, self.settings)[m
+[32m+[m[32m        if not guard.allowed:[m
+[32m+[m[32m            response = blocked_response(guard, start_time)[m
+[32m+[m[32m            log_response(question, response, "standard", self.settings)[m
+[32m+[m[32m            return response[m
+[32m+[m
+         request = QueryRequest(question=question, top_k=top_k)[m
+         k = request.top_k if request.top_k is not None else self.settings.top_k[m
+ [m
+[31m-        start_time = time.perf_counter()[m
+[31m-[m
+         if self.retriever_fn is not None:[m
+             retrieved_chunks: list[RetrievedChunk] = self.retriever_fn([m
+                 query=request.question,[m
+[36m@@ -243,12 +257,25 @@[m [mclass RAGPipeline:[m
+             )[m
+             retrieved_chunks = strategy(request.question, k)[m
+ [m
+[32m+[m[32m        retrieved_chunks, chunk_flags = screen_chunks(retrieved_chunks, self.settings)[m
+[32m+[m[32m        if not retrieved_chunks:[m
+[32m+[m[32m            response = AnswerResponse([m
+[32m+[m[32m                answer=NO_SAFE_CONTEXT_MESSAGE,[m
+[32m+[m[32m                sources=[],[m
+[32m+[m[32m                latency_ms=round((time.perf_counter() - start_time) * 1000, 2),[m
+[32m+[m[32m                guardrails={"chunk_flags": chunk_flags},[m
+[32m+[m[32m            )[m
+[32m+[m[32m            log_response(question, response, "standard", self.settings)[m
+[32m+[m[32m            return response[m
+[32m+[m
+         context = "\n\n".join(rc.chunk.text for rc in retrieved_chunks)[m
+         prompt = build_prompt(context=context, question=request.question)[m
+ [m
+[32m+[m[32m        generated = True[m
+         try:[m
+             answer = self._invoke_with_retry(prompt)[m
+         except RateLimitError:[m
+[32m+[m[32m            generated = False[m
+             logger.warning("Gemini API quota exceeded; returning top-1 chunk fallback.")[m
+             if retrieved_chunks:[m
+                 answer = ([m
+[36m@@ -259,14 +286,30 @@[m [mclass RAGPipeline:[m
+             else:[m
+                 answer = "⚠️ Gemini API quota exceeded. Please try again later."[m
+         except LLMError as exc:[m
+[32m+[m[32m            generated = False[m
+             logger.error("LLM generation failed: %s", exc)[m
+             answer = "⚠️ Unable to generate an answer right now due to an LLM service error. Please try again."[m
+ [m
+[32m+[m[32m        guardrails: dict = {"chunk_flags": chunk_flags}[m
+[32m+[m[32m        if generated:[m
+[32m+[m[32m            guardrails.update([m
+[32m+[m[32m                run_output_checks([m
+[32m+[m[32m                    answer,[m
+[32m+[m[32m                    retrieved_chunks,[m
+[32m+[m[32m                    self.settings,[m
+[32m+[m[32m                    check_citations=False,[m
+[32m+[m[32m                    embed_fn=lambda texts: self.embedding_model.encode(list(texts)),[m
+[32m+[m[32m                )[m
+[32m+[m[32m            )[m
+[32m+[m
+         latency_ms = round((time.perf_counter() - start_time) * 1000, 2)[m
+         logger.info("Answered query in %.2f ms using %d source chunk(s).", latency_ms, len(retrieved_chunks))[m
+ [m
+[31m-        return AnswerResponse([m
+[32m+[m[32m        response = AnswerResponse([m
+             answer=answer,[m
+             sources=retrieved_chunks,[m
+             latency_ms=latency_ms,[m
+[32m+[m[32m            guardrails=guardrails,[m
+         )[m
+[32m+[m[32m        log_response(question, response, "standard", self.settings)[m
+[32m+[m[32m        return response[m

@@ -83,6 +83,7 @@ class QueryRequest(BaseModel):
 
 class AnswerResponse(BaseModel):
     """Structured RAG response containing the answer, retrieved sources, and latency."""
+    guardrails: dict | None = None
 
     answer: str
     sources: list[RetrievedChunk] = Field(default_factory=list)

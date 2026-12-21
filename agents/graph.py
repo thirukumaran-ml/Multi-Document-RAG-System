@@ -22,6 +22,13 @@ from core.config import Settings, get_settings
 from core.logging import get_logger
 from core.schemas import AnswerResponse, RetrievedChunk
 from generation.llm import extract_text
+from guardrails.apply import (
+    blocked_response,
+    check_question,
+    log_response,
+    run_output_checks,
+    screen_chunks,
+)
 
 logger = get_logger(__name__)
 
@@ -55,6 +62,7 @@ class AgentState(TypedDict, total=False):
     abstained: bool
     trace: list[dict[str, object]]
     llm_calls: int
+    guard_flags: list[str]
 
 
 def _serialize_chunks(chunks: list[RetrievedChunk]) -> list[dict]:
@@ -185,10 +193,13 @@ def build_agent_graph(
         t0 = time.perf_counter()
         query = state.get("standalone_query") or state["question"]
         chunks = retrieve_fn(query, top_k)
+        chunks, flagged = screen_chunks(chunks, s)
         serialized = _serialize_chunks(chunks)
+        note = f"; dropped {len(flagged)} suspicious chunk(s)" if flagged else ""
         update: dict = {
             "chunks": serialized,
-            "trace": _trace_step(state, "retrieve", f"retrieved {len(chunks)} chunk(s) for '{query}'", t0),
+            "guard_flags": list(state.get("guard_flags", [])) + flagged,
+            "trace": _trace_step(state, "retrieve", f"retrieved {len(chunks)} chunk(s) for '{query}'{note}", t0),
         }
         if not state.get("first_chunks"):
             update["first_chunks"] = serialized
@@ -335,21 +346,48 @@ def run_agent(
     question: str,
     thread_id: str,
     graph,
+    settings: Settings | None = None,
 ) -> AnswerResponse:
     """Invoke the compiled LangGraph agent for a single user turn and return AnswerResponse."""
+    s = settings or get_settings()
     t0 = time.perf_counter()
+
+    guard = check_question(question, s)
+    if not guard.allowed:
+        response = blocked_response(guard, t0)
+        log_response(question, response, "agentic", s)
+        return response
+
     final_state = graph.invoke(
-        {"question": question, "trace": [], "llm_calls": 0, "attempts": 0, "duplicate_rewrite": False},
+        {
+            "question": question,
+            "trace": [],
+            "llm_calls": 0,
+            "attempts": 0,
+            "duplicate_rewrite": False,
+            "guard_flags": [],
+        },
         config={"configurable": {"thread_id": thread_id}},
     )
+    answer = final_state.get("answer", ABSTAIN_MESSAGE)
+    sources = _deserialize_chunks(final_state.get("sources", []))
+    abstained = final_state.get("abstained", False)
+
+    guardrails: dict = {"chunk_flags": list(final_state.get("guard_flags", []))}
+    if sources and not abstained:
+        guardrails.update(run_output_checks(answer, sources, s, check_citations=True))
+
     latency_ms = round((time.perf_counter() - t0) * 1000, 2)
-    return AnswerResponse(
-        answer=final_state.get("answer", ABSTAIN_MESSAGE),
-        sources=_deserialize_chunks(final_state.get("sources", [])),
+    response = AnswerResponse(
+        answer=answer,
+        sources=sources,
         latency_ms=latency_ms,
         trace=final_state.get("trace", []),
         attempts=final_state.get("attempts", 0),
         llm_calls=final_state.get("llm_calls", 0),
         standalone_query=final_state.get("standalone_query"),
-        abstained=final_state.get("abstained", False),
+        abstained=abstained,
+        guardrails=guardrails,
     )
+    log_response(question, response, "agentic", s)
+    return response

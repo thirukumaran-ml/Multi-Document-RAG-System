@@ -10,6 +10,14 @@ from core.logging import get_logger
 from core.schemas import AnswerResponse, Chunk, QueryRequest, RetrievedChunk
 from generation.llm import extract_text, load_llm
 from generation.prompts import build_prompt
+from guardrails.apply import (
+    NO_SAFE_CONTEXT_MESSAGE,
+    blocked_response,
+    check_question,
+    log_response,
+    run_output_checks,
+    screen_chunks,
+)
 from ingestion.pdf_loader import extract_pages_from_pdf
 from ingestion.text_splitter import split_pages
 from retrieval import vector_store as default_vector_store
@@ -218,10 +226,16 @@ class RAGPipeline:
                 sources=[],
             )
 
+        start_time = time.perf_counter()
+
+        guard = check_question(question, self.settings)
+        if not guard.allowed:
+            response = blocked_response(guard, start_time)
+            log_response(question, response, "standard", self.settings)
+            return response
+
         request = QueryRequest(question=question, top_k=top_k)
         k = request.top_k if request.top_k is not None else self.settings.top_k
-
-        start_time = time.perf_counter()
 
         if self.retriever_fn is not None:
             retrieved_chunks: list[RetrievedChunk] = self.retriever_fn(
@@ -243,12 +257,25 @@ class RAGPipeline:
             )
             retrieved_chunks = strategy(request.question, k)
 
+        retrieved_chunks, chunk_flags = screen_chunks(retrieved_chunks, self.settings)
+        if not retrieved_chunks:
+            response = AnswerResponse(
+                answer=NO_SAFE_CONTEXT_MESSAGE,
+                sources=[],
+                latency_ms=round((time.perf_counter() - start_time) * 1000, 2),
+                guardrails={"chunk_flags": chunk_flags},
+            )
+            log_response(question, response, "standard", self.settings)
+            return response
+
         context = "\n\n".join(rc.chunk.text for rc in retrieved_chunks)
         prompt = build_prompt(context=context, question=request.question)
 
+        generated = True
         try:
             answer = self._invoke_with_retry(prompt)
         except RateLimitError:
+            generated = False
             logger.warning("Gemini API quota exceeded; returning top-1 chunk fallback.")
             if retrieved_chunks:
                 answer = (
@@ -259,14 +286,30 @@ class RAGPipeline:
             else:
                 answer = "⚠️ Gemini API quota exceeded. Please try again later."
         except LLMError as exc:
+            generated = False
             logger.error("LLM generation failed: %s", exc)
             answer = "⚠️ Unable to generate an answer right now due to an LLM service error. Please try again."
+
+        guardrails: dict = {"chunk_flags": chunk_flags}
+        if generated:
+            guardrails.update(
+                run_output_checks(
+                    answer,
+                    retrieved_chunks,
+                    self.settings,
+                    check_citations=False,
+                    embed_fn=lambda texts: self.embedding_model.encode(list(texts)),
+                )
+            )
 
         latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
         logger.info("Answered query in %.2f ms using %d source chunk(s).", latency_ms, len(retrieved_chunks))
 
-        return AnswerResponse(
+        response = AnswerResponse(
             answer=answer,
             sources=retrieved_chunks,
             latency_ms=latency_ms,
+            guardrails=guardrails,
         )
+        log_response(question, response, "standard", self.settings)
+        return response
