@@ -15,6 +15,7 @@ from agents.prompts import (
     GENERATE_PROMPT,
     GRADE_PROMPT,
     REWRITE_QUERY_PROMPT,
+    REWRITE_QUERY_PROMPT_V2,
     ROUTE_AND_CONDENSE_PROMPT,
 )
 from core.config import Settings, get_settings
@@ -44,6 +45,8 @@ class AgentState(TypedDict, total=False):
     standalone_query: str
     needs_retrieval: bool
     chunks: list[dict]
+    first_chunks: list[dict]
+    seen_queries: list[str]
     grade: dict[str, object]
     attempts: int
     duplicate_rewrite: bool
@@ -124,12 +127,14 @@ def build_agent_graph(
     retrieve_fn: Callable[[str, int], list[RetrievedChunk]],
     settings: Settings | None = None,
     checkpointer=None,
+    agent_version: str = "v1",
 ):
-    """Compile the LangGraph Agentic RAG state machine."""
+    """Compile the LangGraph Agentic RAG state machine (v1 or v2)."""
     s = settings or get_settings()
     max_attempts = s.agent_max_attempts
     history_window = s.agent_history_window
     top_k = s.top_k
+    is_v2 = agent_version == "v2"
 
     def route_and_condense(state: AgentState) -> dict:
         t0 = time.perf_counter()
@@ -151,6 +156,8 @@ def build_agent_graph(
         return {
             "needs_retrieval": needs_ret,
             "standalone_query": standalone,
+            "first_chunks": [],
+            "seen_queries": [standalone],
             "attempts": 0,
             "duplicate_rewrite": False,
             "llm_calls": state.get("llm_calls", 0) + 1,
@@ -178,10 +185,14 @@ def build_agent_graph(
         t0 = time.perf_counter()
         query = state.get("standalone_query") or state["question"]
         chunks = retrieve_fn(query, top_k)
-        return {
-            "chunks": _serialize_chunks(chunks),
+        serialized = _serialize_chunks(chunks)
+        update: dict = {
+            "chunks": serialized,
             "trace": _trace_step(state, "retrieve", f"retrieved {len(chunks)} chunk(s) for '{query}'", t0),
         }
+        if not state.get("first_chunks"):
+            update["first_chunks"] = serialized
+        return update
 
     def grade(state: AgentState) -> dict:
         t0 = time.perf_counter()
@@ -212,13 +223,22 @@ def build_agent_graph(
     def rewrite_query(state: AgentState) -> dict:
         t0 = time.perf_counter()
         prev_q = state.get("standalone_query") or state["question"]
+        seen = list(state.get("seen_queries") or [prev_q])
         reason = str(state.get("grade", {}).get("reason", "Insufficient evidence"))
-        prompt = REWRITE_QUERY_PROMPT.format(
-            question=state["question"], previous_query=prev_q, reason=reason
-        )
+        if is_v2:
+            prompt = REWRITE_QUERY_PROMPT_V2.format(
+                question=state["question"],
+                previous_queries="; ".join(seen),
+                reason=reason,
+            )
+        else:
+            prompt = REWRITE_QUERY_PROMPT.format(
+                question=state["question"], previous_query=prev_q, reason=reason
+            )
         new_q = _invoke_llm_with_retry(llm, prompt).strip().strip('"')
         attempts = state.get("attempts", 0) + 1
-        if not new_q or _norm(new_q) == _norm(prev_q):
+        seen_norm = {_norm(q) for q in seen} if is_v2 else {_norm(prev_q)}
+        if not new_q or _norm(new_q) in seen_norm:
             logger.warning("rewrite_query produced an identical or empty query; stopping retries.")
             return {
                 "attempts": attempts,
@@ -228,6 +248,7 @@ def build_agent_graph(
             }
         return {
             "standalone_query": new_q,
+            "seen_queries": seen + [new_q],
             "attempts": attempts,
             "duplicate_rewrite": False,
             "llm_calls": state.get("llm_calls", 0) + 1,
@@ -258,7 +279,12 @@ def build_agent_graph(
 
     def abstain(state: AgentState) -> dict:
         t0 = time.perf_counter()
-        raw_sources = state.get("chunks", [])[:top_k]
+        if is_v2 and state.get("first_chunks"):
+            raw_sources = state["first_chunks"][:top_k]
+            info = f"abstained after {state.get('attempts', 0)} rewrite(s); kept first-attempt sources"
+        else:
+            raw_sources = state.get("chunks", [])[:top_k]
+            info = f"abstained after {state.get('attempts', 0)} rewrite(s)"
         history = list(state.get("history", [])) + [
             {"role": "user", "content": state["question"]},
             {"role": "assistant", "content": ABSTAIN_MESSAGE},
@@ -268,7 +294,7 @@ def build_agent_graph(
             "sources": raw_sources,
             "abstained": True,
             "history": history,
-            "trace": _trace_step(state, "abstain", f"abstained after {state.get('attempts', 0)} rewrite(s)", t0),
+            "trace": _trace_step(state, "abstain", info, t0),
         }
 
     def _after_route(state: AgentState) -> str:

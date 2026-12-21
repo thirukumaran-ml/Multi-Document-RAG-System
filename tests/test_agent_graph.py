@@ -164,3 +164,88 @@ def test_json_parse_failure_fallbacks():
     assert resp.answer == "Fallback generated answer."
     assert resp.llm_calls == 3
     assert len(resp.trace) == 4
+
+
+def _make_chunk(cid: str, text: str) -> list[RetrievedChunk]:
+    return [
+        RetrievedChunk(
+            chunk=Chunk(chunk_id=cid, document_id="11112222", filename="doc.pdf", page=1, text=text),
+            score=0.9,
+            rank=1,
+            score_type="rerank",
+        )
+    ]
+
+
+def test_agentic_v2_abstain_returns_first_attempt_chunks_and_preserves_key_terms():
+    llm = FakeLLM([
+        '{"needs_retrieval": true, "standalone_query": "K-means centroids (3, 9.5)"}',
+        '{"sufficient": false, "reason": "Missing points."}',
+        "K-means centroids (3, 9.5) cluster assignment",
+        '{"sufficient": false, "reason": "Still missing."}',
+        "K-means centroids (3, 9.5) Euclidean distance",
+        '{"sufficient": false, "reason": "Nope."}',
+    ])
+    first = _make_chunk("doc.pdf::11112222::p1::c0", "First attempt evidence")
+    second = _make_chunk("doc.pdf::11112222::p2::c0", "Second attempt evidence")
+    third = _make_chunk("doc.pdf::11112222::p3::c0", "Third attempt evidence")
+    pools = [first, second, third]
+
+    def fake_retrieve(q: str, k: int):
+        return pools.pop(0)
+
+    graph = build_agent_graph(
+        llm,
+        fake_retrieve,
+        Settings(_env_file=None, AGENT_MAX_ATTEMPTS=2),
+        agent_version="v2",
+    )
+    resp = run_agent("K-means centroids (3, 9.5)", thread_id="v2_abstain", graph=graph)
+    assert resp.abstained is True
+    assert resp.attempts == 2
+    assert resp.sources[0].chunk.chunk_id == "doc.pdf::11112222::p1::c0"
+    assert "Keep ALL key terms" in llm.prompts[2]
+    assert "K-means centroids (3, 9.5) cluster assignment" in llm.prompts[4]
+
+
+def test_agentic_v2_stops_on_repeat_of_earlier_query_and_uses_sufficient_attempt():
+    llm = FakeLLM([
+        '{"needs_retrieval": true, "standalone_query": "initial query"}',
+        '{"sufficient": false, "reason": "no"}',
+        "second query",
+        '{"sufficient": false, "reason": "no"}',
+        "Initial Query",  # repeats attempt 0 (non-adjacent)
+    ])
+    first = _make_chunk("doc.pdf::11112222::p1::c0", "First chunk")
+    second = _make_chunk("doc.pdf::11112222::p2::c0", "Second chunk")
+    pools = [first, second]
+
+    graph = build_agent_graph(
+        llm,
+        lambda q, k: pools.pop(0),
+        Settings(_env_file=None, AGENT_MAX_ATTEMPTS=2),
+        agent_version="v2",
+    )
+    resp = run_agent("initial query", thread_id="v2_dup", graph=graph)
+    assert resp.abstained is True
+    assert resp.attempts == 2
+    assert resp.sources[0].chunk.chunk_id == "doc.pdf::11112222::p1::c0"
+
+    llm_ok = FakeLLM([
+        '{"needs_retrieval": true, "standalone_query": "q0"}',
+        '{"sufficient": false, "reason": "no"}',
+        "q0 synonym",
+        '{"sufficient": true, "reason": "Found it."}',
+        "Grounded answer [doc.pdf, p.2].",
+    ])
+    pools_ok = [first, second]
+    graph_ok = build_agent_graph(
+        llm_ok,
+        lambda q, k: pools_ok.pop(0),
+        Settings(_env_file=None, AGENT_MAX_ATTEMPTS=2),
+        agent_version="v2",
+    )
+    resp_ok = run_agent("q0", thread_id="v2_ok", graph=graph_ok)
+    assert resp_ok.abstained is False
+    assert resp_ok.attempts == 1
+    assert resp_ok.sources[0].chunk.chunk_id == "doc.pdf::11112222::p2::c0"

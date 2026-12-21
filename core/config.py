@@ -46,6 +46,10 @@ class Settings(BaseSettings):
         default="hybrid_rerank",
         alias="AGENT_RETRIEVAL_MODE",
     )
+    ragas_judge_model: str = Field(
+        default="gemini-2.5-flash",
+        alias="RAGAS_JUDGE_MODEL",
+    )
 
     vectorstore_dir: str = Field(default="vectorstore", alias="VECTORSTORE_DIR")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")

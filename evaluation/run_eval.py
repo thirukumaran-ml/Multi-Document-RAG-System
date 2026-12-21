@@ -27,7 +27,7 @@ from retrieval.reranker import CrossEncoderReranker
 from retrieval.retriever import retrieve_relevant_chunks
 
 RESULTS_DIR = Path("evaluation/results")
-ALL_CONFIGS = ("baseline", "new_vector", "bm25", "hybrid_rrf", "hybrid_rerank", "agentic")
+ALL_CONFIGS = ("baseline", "new_vector", "bm25", "hybrid_rrf", "hybrid_rerank", "agentic", "agentic_v2")
 PHASE3_CONFIGS = ("baseline", "new_vector", "bm25", "hybrid_rrf", "hybrid_rerank")
 _TRANSIENT = ("429", "500", "502", "503", "504", "resource_exhausted", "unavailable", "deadline_exceeded", "timeout")
 
@@ -151,12 +151,12 @@ def run_evaluation(config: str, split: str, top_k: int, limit: int | None = None
             pipe.load_vectorstore()
         else:
             pipe.process_pdfs(pdf_paths, filenames=filenames)
-        if config in ("bm25", "hybrid_rrf", "hybrid_rerank") or (config == "agentic" and s.agent_retrieval_mode in ("bm25", "hybrid", "hybrid_rerank")):
+        if config in ("bm25", "hybrid_rrf", "hybrid_rerank") or (config in ("agentic", "agentic_v2") and s.agent_retrieval_mode in ("bm25", "hybrid", "hybrid_rerank")):
             bm25_index = build_bm25_index(pipe.chunks)
-        if config == "hybrid_rerank" or (config == "agentic" and s.agent_retrieval_mode == "hybrid_rerank"):
+        if config == "hybrid_rerank" or (config in ("agentic", "agentic_v2") and s.agent_retrieval_mode == "hybrid_rerank"):
             reranker = CrossEncoderReranker(reranker_model)
             reranker._get_model()  # warm up once before timing queries
-        if config == "agentic":
+        if config in ("agentic", "agentic_v2"):
             retrieve_fn = build_retrieval_strategy(
                 mode=s.agent_retrieval_mode,
                 embedding_model=pipe.embedding_model,
@@ -166,7 +166,8 @@ def run_evaluation(config: str, split: str, top_k: int, limit: int | None = None
                 bm25_index=bm25_index,
                 reranker=reranker,
             )
-            agent_graph = build_agent_graph(llm=pipe.llm, retrieve_fn=retrieve_fn, settings=s)
+            agent_version = "v2" if config == "agentic_v2" else "v1"
+            agent_graph = build_agent_graph(llm=pipe.llm, retrieve_fn=retrieve_fn, settings=s, agent_version=agent_version)
 
     cache_path = RESULTS_DIR / f"cache_{config}.json"
     cache: dict[str, dict] = {} if retrieval_only else (json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {})
@@ -176,7 +177,7 @@ def run_evaluation(config: str, split: str, top_k: int, limit: int | None = None
         cached = None if retrieval_only else cache.get(item.id)
         if cached and not cached.get("error"):
             out = cached
-        elif config == "agentic":
+        elif config in ("agentic", "agentic_v2"):
             try:
                 resp = run_agent(item.question, thread_id=f"eval_{item.id}", graph=agent_graph)
                 out = {
@@ -220,7 +221,7 @@ def run_evaluation(config: str, split: str, top_k: int, limit: int | None = None
             "attempts": out.get("attempts"),
             "llm_calls": out.get("llm_calls"),
             "standalone_query": out.get("standalone_query"),
-            "trace_json": json.dumps(out.get("trace", []), ensure_ascii=False) if config == "agentic" else "",
+            "trace_json": json.dumps(out.get("trace", []), ensure_ascii=False) if config in ("agentic", "agentic_v2") else "",
             "dense_ms": out.get("dense_ms", 0.0), "bm25_ms": out.get("bm25_ms", 0.0),
             "fusion_ms": out.get("fusion_ms", 0.0), "rerank_ms": out.get("rerank_ms", 0.0),
             "retrieval_ms": out["retrieval_ms"], "generation_ms": out["generation_ms"], "total_ms": out["total_ms"],
@@ -310,10 +311,14 @@ def generate_report() -> None:
 
     agentic_path = RESULTS_DIR / "agentic_dev.csv"
     ag_df = pd.read_csv(agentic_path) if agentic_path.exists() else None
+    agentic_v2_path = RESULTS_DIR / "agentic_v2_dev.csv"
+    ag2_df = pd.read_csv(agentic_v2_path) if agentic_v2_path.exists() else None
 
     abs_configs: list[tuple[str, pd.DataFrame]] = [("baseline", base_df), ("new_vector", new_df)]
     if ag_df is not None:
         abs_configs.append(("agentic", ag_df))
+    if ag2_df is not None:
+        abs_configs.append(("agentic_v2", ag2_df))
 
     lines += [
         "", "## Abstention & False-Abstention Summary (Dev Split)", "",
@@ -326,7 +331,7 @@ def generate_report() -> None:
         ans = df[df["category"].isin(["single_doc", "multi_doc"])]
         uh = _fmt_bool(unans["answer"].fillna("").apply(is_abstention))
         ah = _fmt_bool(ans["answer"].fillna("").apply(is_abstention))
-        if cfg_name == "agentic" and "agent_abstained" in df.columns:
+        if cfg_name in ("agentic", "agentic_v2") and "agent_abstained" in df.columns:
             ua = _fmt_bool(unans["agent_abstained"])
             aa = _fmt_bool(ans["agent_abstained"])
         else:
@@ -334,25 +339,32 @@ def generate_report() -> None:
             aa = "N/A (n=0)"
         lines.append(f"| `{cfg_name}` | {uh} | {ua} | {ah} | {aa} |")
 
-    if ag_df is not None:
+    if ag_df is not None or ag2_df is not None:
         lines += [
-            "", "## Phase 4 Agentic (Dev Split)", "",
-            "| Config | Hit@1 | Hit@3 | Hit@5 | Recall@3 | MRR | Abstain (unans, heuristic) | Abstain (unans, agent) | Clarify (ambig, heuristic) | Mean Attempts | Mean LLM Calls | Total Mean / p50 / p95 / Max (ms) | Errors |",
-            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+            "", "## Phase 4 / 5 Agentic (Dev Split)", "",
+            "| Config | Hit@1 | Hit@3 | Hit@5 | Recall@3 | MRR | Abstain (unans, heuristic) | Abstain (unans, agent) | False Abstain (ans, agent) | Clarify (ambig, heuristic) | Mean Attempts | Mean LLM Calls | Total Mean / p50 / p95 / Max (ms) | Errors |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
         ]
-        for cfg_name, df in [("new_vector", new_df), ("agentic", ag_df)]:
+        agent_rows: list[tuple[str, pd.DataFrame]] = [("new_vector", new_df)]
+        if ag_df is not None:
+            agent_rows.append(("agentic", ag_df))
+        if ag2_df is not None:
+            agent_rows.append(("agentic_v2", ag2_df))
+        for cfg_name, df in agent_rows:
             rm = [_fmt_metric(df[c]) for c in ("hit_1", "hit_3", "hit_5", "recall_3", "mrr")]
             unans = df[df["category"] == "unanswerable"]
+            ans = df[df["category"].isin(["single_doc", "multi_doc"])]
             ambig = df[df["category"] == "ambiguous"]
             ab_h = _fmt_bool(unans["answer"].fillna("").apply(is_abstention))
-            ab_a = _fmt_bool(unans["agent_abstained"]) if "agent_abstained" in df.columns else "N/A (n=0)"
+            ab_a = _fmt_bool(unans["agent_abstained"]) if cfg_name in ("agentic", "agentic_v2") and "agent_abstained" in df.columns else "N/A (n=0)"
+            fa_a = _fmt_bool(ans["agent_abstained"]) if cfg_name in ("agentic", "agentic_v2") and "agent_abstained" in df.columns else "N/A (n=0)"
             cl_h = _fmt_bool(ambig["clarification_requested"])
             att = f"{df['attempts'].dropna().mean():.2f}" if "attempts" in df.columns and len(df["attempts"].dropna()) else "0.00"
             calls = f"{df['llm_calls'].dropna().mean():.2f}" if "llm_calls" in df.columns and len(df["llm_calls"].dropna()) else "1.00"
             lat = df["total_ms"].dropna()
             errs = int((df["error"].fillna("") != "").sum())
             lat_s = f"{lat.mean():.1f} / {lat.median():.1f} / {lat.quantile(0.95):.1f} / {lat.max():.1f} (n={len(lat)})"
-            lines.append(f"| `{cfg_name}` | " + " | ".join(rm) + f" | {ab_h} | {ab_a} | {cl_h} | {att} | {calls} | {lat_s} | {errs} (n={len(df)}) |")
+            lines.append(f"| `{cfg_name}` | " + " | ".join(rm) + f" | {ab_h} | {ab_a} | {fa_a} | {cl_h} | {att} | {calls} | {lat_s} | {errs} (n={len(df)}) |")
 
         manual_ag_path = RESULTS_DIR / "manual_check_agentic.csv"
         if not manual_ag_path.exists():
