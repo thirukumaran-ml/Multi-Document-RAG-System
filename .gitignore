@@ -35,3 +35,5 @@ evaluation/review.md
 .streamlit/
 
 data/
+
+logs/
