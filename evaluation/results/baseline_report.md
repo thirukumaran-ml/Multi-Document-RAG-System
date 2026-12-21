@@ -57,11 +57,23 @@
 
 ## Phase 4 / 5 Agentic (Dev Split)
 
+*Note: `agentic_v2` changes (key-term rewrite prompt, keeping first-attempt sources on abstain) were dev-informed and are not a clean held-out comparison on `dev`.*
+
 | Config | Hit@1 | Hit@3 | Hit@5 | Recall@3 | MRR | Abstain (unans, heuristic) | Abstain (unans, agent) | False Abstain (ans, agent) | Clarify (ambig, heuristic) | Mean Attempts | Mean LLM Calls | Total Mean / p50 / p95 / Max (ms) | Errors |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `new_vector` | 0.733 (n=15) | 0.867 (n=15) | 1.000 (n=15) | 0.789 (n=15) | 0.822 (n=15) | 1.000 (n=4) | N/A (n=0) | N/A (n=0) | 0.250 (n=4) | 0.00 | 1.00 | 3216.0 / 1184.2 / 10438.7 / 29105.3 (n=23) | 0 (n=23) |
 | `agentic` | 0.733 (n=15) | 0.800 (n=15) | 0.933 (n=15) | 0.744 (n=15) | 0.797 (n=15) | 1.000 (n=4) | 1.000 (n=4) | 0.067 (n=15) | 0.000 (n=4) | 0.74 | 4.22 | 15570.3 / 8798.8 / 49902.9 / 56348.2 (n=23) | 0 (n=23) |
 | `agentic_v2` | 0.867 (n=15) | 0.867 (n=15) | 1.000 (n=15) | 0.789 (n=15) | 0.897 (n=15) | 1.000 (n=4) | 1.000 (n=4) | 0.067 (n=15) | 0.000 (n=4) | 0.78 | 4.30 | 14543.5 / 9959.2 / 41216.4 / 49907.9 (n=23) | 0 (n=23) |
+
+## Phase 5 RAGAS (dev, answerable questions)
+
+*Excludes `unanswerable` and `ambiguous` items. Scored with `ResponseRelevancy(strictness=1)` due to Gemini's single-candidate constraint.*
+
+| Config | Faithfulness | Answer Relevancy | Context Precision | Context Recall | NaN/Failed | Abstained |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `baseline` | 1.000 (n=15) | 0.654 (n=15) | 0.583 (n=15) | 0.967 (n=15) | 0 err / 0 NaN (n=15) | 0 (n=15) |
+| `new_vector` | 0.844 (n=15) | 0.549 (n=15) | 0.663 (n=15) | 0.967 (n=15) | 0 err / 0 NaN (n=15) | 0 (n=15) |
+| `agentic_v2` | 1.000 (n=3) | 0.903 (n=3) | 0.983 (n=3) | 1.000 (n=3) | 0 err / 8 NaN (n=5) | 0 (n=5) |
 
 ## Manual Check
 - Manual check not completed yet.
@@ -72,5 +84,6 @@
 - **(c) Exploratory multi-doc slice:** `multi_doc` has only 3 dev items (5 total across dev + test) and is exploratory only.
 - **(d) Heuristic behavioral rates:** Abstention (`unanswerable`, `n=4`) and clarification (`ambiguous`, `n=4`) rates are keyword heuristics on very small samples.
 - **(e) Fixed settings & split scope:** Retrieval settings (`pool_size=20`, `rrf_k=60`, `top_k=5`) were fixed in advance without tuning on dev. Only the `dev` split (`n=23`) was evaluated here; the held-out `test` split has not been run.
-- **(f) No winner claimed:** Results are dev-only (`n` is small); answer quality is not measured here (RAGAS comes in Phase 5). No conclusion about which configuration is better should be drawn from dev alone.
+- **(f) No winner claimed:** Results are dev-only (`n` is small); no conclusion about which configuration is better should be drawn from dev alone.
 - **(g) Abstention trade-off:** Abstention on `unanswerable` questions is only meaningful together with false abstention on answerable ones (`single_doc` + `multi_doc`).
+- **(h) RAGAS judge caveats:** LLM-judge scores are noisy; target `n = 15` per config (check actual `n` in table); the judge is the same model family as the generator (`gemini-2.5-flash` judging `gemini-2.5-flash`, self-preference risk). Dev split only; held-out test split not run; no conclusion about a best config.

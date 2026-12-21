@@ -342,6 +342,7 @@ def generate_report() -> None:
     if ag_df is not None or ag2_df is not None:
         lines += [
             "", "## Phase 4 / 5 Agentic (Dev Split)", "",
+            "*Note: `agentic_v2` changes (key-term rewrite prompt, keeping first-attempt sources on abstain) were dev-informed and are not a clean held-out comparison on `dev`.*", "",
             "| Config | Hit@1 | Hit@3 | Hit@5 | Recall@3 | MRR | Abstain (unans, heuristic) | Abstain (unans, agent) | False Abstain (ans, agent) | Clarify (ambig, heuristic) | Mean Attempts | Mean LLM Calls | Total Mean / p50 / p95 / Max (ms) | Errors |",
             "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
         ]
@@ -374,6 +375,78 @@ def generate_report() -> None:
             manual_ag.to_csv(manual_ag_path, index=False)
             print(f"Wrote 10-question agentic manual check -> {manual_ag_path}")
 
+    ragas_configs = ("baseline", "new_vector", "agentic_v2")
+    ragas_found = [(c, RESULTS_DIR / f"ragas_{c}.csv") for c in ragas_configs if (RESULTS_DIR / f"ragas_{c}.csv").exists()]
+    if ragas_found:
+        lines += [
+            "", "## Phase 5 RAGAS (dev, answerable questions)", "",
+            "*Excludes `unanswerable` and `ambiguous` items. Scored with `ResponseRelevancy(strictness=1)` due to Gemini's single-candidate constraint.*", "",
+            "| Config | Faithfulness | Answer Relevancy | Context Precision | Context Recall | NaN/Failed | Abstained |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
+        ]
+        ragas_dfs: dict[str, pd.DataFrame] = {}
+        for cfg_name, rpath in ragas_found:
+            rdf = pd.read_csv(rpath)
+            ragas_dfs[cfg_name] = rdf
+            mcols = []
+            nan_cells = 0
+            for mc in ("faithfulness", "answer_relevancy", "context_precision", "context_recall"):
+                series = pd.to_numeric(rdf[mc], errors="coerce") if mc in rdf.columns else pd.Series(dtype=float)
+                vals = series.dropna()
+                nan_cells += int(series.isna().sum())
+                mcols.append(f"{vals.mean():.3f} (n={len(vals)})" if len(vals) else "N/A (n=0)")
+            errs = int((rdf["error"].fillna("") != "").sum()) if "error" in rdf.columns else 0
+            abst = int(rdf["abstained"].fillna(False).astype(bool).sum()) if "abstained" in rdf.columns else 0
+            lines.append(f"| `{cfg_name}` | " + " | ".join(mcols) + f" | {errs} err / {nan_cells} NaN (n={len(rdf)}) | {abst} (n={len(rdf)}) |")
+
+        noise_path = RESULTS_DIR / "ragas_noise_check.csv"
+        if noise_path.exists():
+            ndf = pd.read_csv(noise_path)
+            diffs: list[str] = []
+            for mc in ("faithfulness", "answer_relevancy", "context_precision", "context_recall"):
+                pair_diffs: list[float] = []
+                for _, nrow in ndf.iterrows():
+                    odf = ragas_dfs.get(str(nrow["config"]))
+                    if odf is None:
+                        continue
+                    omatch = odf[odf["id"].astype(str) == str(nrow["id"])]
+                    if omatch.empty:
+                        continue
+                    v1 = pd.to_numeric(omatch.iloc[0].get(mc), errors="coerce")
+                    v2 = pd.to_numeric(nrow.get(mc), errors="coerce")
+                    if pd.notna(v1) and pd.notna(v2):
+                        pair_diffs.append(abs(float(v1) - float(v2)))
+                if pair_diffs:
+                    diffs.append(f"{mc}: {sum(pair_diffs)/len(pair_diffs):.3f} (n={len(pair_diffs)})")
+            if diffs:
+                lines += ["", "**Judge noise check (mean absolute difference on re-scored sample):** " + "; ".join(diffs)]
+
+        manual_path_check = RESULTS_DIR / "manual_check.csv"
+        if manual_path_check.exists():
+            mc_df = pd.read_csv(manual_path_check)
+            mc_df["correctness_num"] = pd.to_numeric(mc_df.get("correctness"), errors="coerce")
+            filled = mc_df[mc_df["correctness_num"].notna()]
+            if not filled.empty:
+                q_to_id = dict(zip(base_df["question"].astype(str), base_df["id"].astype(str)))
+                lines += [
+                    "", "### Manual Check vs RAGAS (Side-by-Side, No Statistics)", "",
+                    "| Question ID | Manual Correctness | Config | Faithfulness | Answer Relevancy | Context Precision | Context Recall |",
+                    "| :--- | :---: | :--- | :---: | :---: | :---: | :---: |",
+                ]
+                for _, mrow in filled.iterrows():
+                    qid = str(mrow["id"]) if "id" in filled.columns and pd.notna(mrow.get("id")) else q_to_id.get(str(mrow["question"]), "?")
+                    corr = int(mrow["correctness_num"]) if float(mrow["correctness_num"]).is_integer() else mrow["correctness_num"]
+                    for cfg_name, rdf in ragas_dfs.items():
+                        rmatch = rdf[rdf["id"].astype(str) == qid]
+                        if rmatch.empty:
+                            continue
+                        rr = rmatch.iloc[0]
+                        scores = [
+                            f"{float(rr[mc]):.3f}" if mc in rr and pd.notna(pd.to_numeric(rr[mc], errors="coerce")) else "NaN"
+                            for mc in ("faithfulness", "answer_relevancy", "context_precision", "context_recall")
+                        ]
+                        lines.append(f"| `{qid}` | {corr} | `{cfg_name}` | " + " | ".join(scores) + " |")
+
     manual_path = RESULTS_DIR / "manual_check.csv"
     lines += ["", "## Manual Check"]
     if manual_path.exists():
@@ -393,8 +466,9 @@ def generate_report() -> None:
         "- **(c) Exploratory multi-doc slice:** `multi_doc` has only 3 dev items (5 total across dev + test) and is exploratory only.",
         "- **(d) Heuristic behavioral rates:** Abstention (`unanswerable`, `n=4`) and clarification (`ambiguous`, `n=4`) rates are keyword heuristics on very small samples.",
         "- **(e) Fixed settings & split scope:** Retrieval settings (`pool_size=20`, `rrf_k=60`, `top_k=5`) were fixed in advance without tuning on dev. Only the `dev` split (`n=23`) was evaluated here; the held-out `test` split has not been run.",
-        "- **(f) No winner claimed:** Results are dev-only (`n` is small); answer quality is not measured here (RAGAS comes in Phase 5). No conclusion about which configuration is better should be drawn from dev alone.",
+        "- **(f) No winner claimed:** Results are dev-only (`n` is small); no conclusion about which configuration is better should be drawn from dev alone.",
         "- **(g) Abstention trade-off:** Abstention on `unanswerable` questions is only meaningful together with false abstention on answerable ones (`single_doc` + `multi_doc`).",
+        "- **(h) RAGAS judge caveats:** LLM-judge scores are noisy; target `n = 15` per config (check actual `n` in table); the judge is the same model family as the generator (`gemini-2.5-flash` judging `gemini-2.5-flash`, self-preference risk). Dev split only; held-out test split not run; no conclusion about a best config.",
     ]
 
     report_path = RESULTS_DIR / "baseline_report.md"
