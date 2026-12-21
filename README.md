@@ -168,6 +168,20 @@ Set `RETRIEVAL_MODE` in `.env` (default: `vector`):
 pytest -v
 ```
 
+## 📏 RAGAS Evaluation (Isolated `evalenv/`)
+
+Because `ragas==0.4.4` requires newer transitive dependencies than `requirements.txt`, RAGAS runs in a separate virtual environment (`evalenv/`, gitignored) while the rest of the project stays in `testenv/`:
+
+```bash
+python -m venv evalenv
+evalenv\Scripts\pip install -r requirements-eval.txt
+evalenv\Scripts\python -m evaluation.ragas_eval run --configs baseline new_vector agentic_v2 --batch-size 5
+```
+
+- **Resume & caching:** Results are appended incrementally to `evaluation/results/ragas_<config>.csv`. Re-running skips completed `(config, id)` pairs and retries errored/quota-failed rows.
+- **Embeddings & judge:** Embeddings use the local `sentence-transformers/all-MiniLM-L6-v2` model (no API embedding calls). Set `RAGAS_JUDGE_MODEL` in `.env` (default: `gemini-2.5-flash`). Using the same model family for generation and judging introduces self-judging bias risk; prefer a separate judge model when quota allows.
+- **`agentic_v2` caveat:** The two `agentic_v2` tweaks (key-term-preserving rewrite prompt and first-attempt sources on abstain) were motivated by `dev`-set error analysis and should not be treated as a clean held-out comparison on `dev`.
+
 ---
 
 ## 📊 Evaluation
