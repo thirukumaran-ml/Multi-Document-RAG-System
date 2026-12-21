@@ -15,6 +15,7 @@ DEFAULT_CONFIGS = ("baseline", "new_vector", "agentic_v2")
 ANSWERABLE_CATEGORIES = ("single_doc", "multi_doc")
 METRIC_COLS = ("faithfulness", "answer_relevancy", "context_precision", "context_recall")
 EST_CALLS_PER_SAMPLE = 6
+JUDGE_TIMEOUT_S = 180
 
 
 def _git_commit() -> str:
@@ -69,16 +70,18 @@ def build_samples(config: str, results_dir: Path = RESULTS_DIR, benchmark_path: 
 
 
 def load_completed_ids(csv_path: Path) -> set[str]:
-    """Return question IDs already scored without error in an existing RAGAS CSV."""
+    """Return question IDs that have no error and at least one score."""
     if not csv_path.exists():
         return set()
     df = pd.read_csv(csv_path)
     if df.empty or "id" not in df.columns:
         return set()
+    ok = df
     if "error" in df.columns:
-        ok = df[df["error"].fillna("") == ""]
-    else:
-        ok = df
+        ok = ok[ok["error"].isna() | (ok["error"] == "")]
+    cols = [c for c in METRIC_COLS if c in ok.columns]
+    if cols:
+        ok = ok[ok[cols].notna().any(axis=1)]  # an all-blank row is not completed
     return {str(qid) for qid in ok["id"].dropna()}
 
 
@@ -112,7 +115,7 @@ def aggregate_ragas_csv(csv_path: Path) -> dict[str, dict[str, float | int]]:
             out[col] = {"mean": float(vals.mean()) if len(vals) else float("nan"), "n": int(len(vals))}
         else:
             out[col] = {"mean": float("nan"), "n": 0}
-    errs = int((df["error"].fillna("") != "").sum()) if "error" in df.columns else 0
+    errs = int((df["error"].notna() & (df["error"] != "")).sum()) if "error" in df.columns else 0
     abstained = int(df["abstained"].fillna(False).astype(bool).sum()) if "abstained" in df.columns else 0
     out["_meta"] = {"rows": int(len(df)), "errors": errs, "abstained": abstained}
     return out
@@ -163,45 +166,37 @@ def _score_batch_with_ragas(batch: list[dict], judge_model: str, api_key: str, e
             retrieved_contexts=sample["retrieved_contexts"],
             reference=sample["reference"],
         )])
+        base = {
+            "config": sample["config"],
+            "id": sample["id"],
+            "abstained": sample["abstained"],
+            "judge_model": judge_model,
+            "ragas_version": ragas_ver,
+            "git_commit": commit,
+        }
         try:
             res = evaluate(
                 dataset=ds,
                 metrics=metrics,
                 llm=llm,
                 embeddings=_score_batch_with_ragas._emb,
-                run_config=RunConfig(max_workers=2, timeout=90, max_retries=2),
+                run_config=RunConfig(max_workers=2, timeout=JUDGE_TIMEOUT_S, max_retries=2),
                 raise_exceptions=True,
                 show_progress=False,
             )
             rec = res.to_pandas().iloc[0].to_dict()
             rows.append({
-                "config": sample["config"],
-                "id": sample["id"],
+                **base,
                 "faithfulness": rec.get("faithfulness", float("nan")),
                 "answer_relevancy": rec.get("answer_relevancy", float("nan")),
                 "context_precision": rec.get("llm_context_precision_with_reference", float("nan")),
                 "context_recall": rec.get("context_recall", float("nan")),
-                "abstained": sample["abstained"],
-                "judge_model": judge_model,
-                "ragas_version": ragas_ver,
-                "git_commit": commit,
                 "error": "",
             })
         except Exception as exc:
-            msg = str(exc)
-            rows.append({
-                "config": sample["config"],
-                "id": sample["id"],
-                "faithfulness": float("nan"),
-                "answer_relevancy": float("nan"),
-                "context_precision": float("nan"),
-                "context_recall": float("nan"),
-                "abstained": sample["abstained"],
-                "judge_model": judge_model,
-                "ragas_version": ragas_ver,
-                "git_commit": commit,
-                "error": msg[:300],
-            })
+            # str(exc) is empty for some exceptions (e.g. timeouts), so keep the type name.
+            msg = f"{type(exc).__name__}: {exc}"
+            rows.append({**base, **{col: float("nan") for col in METRIC_COLS}, "error": msg[:300]})
             if "RESOURCE_EXHAUSTED" in msg.upper() or "429" in msg or "QUOTA" in msg.upper():
                 quota_hit = True
                 break
@@ -235,7 +230,8 @@ def run_ragas_eval(configs: list[str], batch_size: int = 5, noise_check: bool = 
             batch = pending[i : i + batch_size]
             rows, quota_hit = _score_batch_with_ragas(batch, judge_model, api_key, emb_model)
             append_results(out_csv, rows)
-            print(f"[{cfg}] scored {min(i + len(rows), len(pending))}/{len(pending)} -> {out_csv}")
+            failed = sum(1 for r in rows if r["error"])
+            print(f"[{cfg}] processed {min(i + len(rows), len(pending))}/{len(pending)} ({failed} failed) -> {out_csv}")
             if quota_hit:
                 print("Quota exhausted (429/RESOURCE_EXHAUSTED). Progress saved; rerun later to resume.")
                 return
