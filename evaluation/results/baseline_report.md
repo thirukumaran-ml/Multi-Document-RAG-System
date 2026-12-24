@@ -71,9 +71,21 @@
 
 | Config | Faithfulness | Answer Relevancy | Context Precision | Context Recall | NaN/Failed | Abstained |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `baseline` | 1.000 (n=15) | 0.654 (n=15) | 0.583 (n=15) | 0.967 (n=15) | 0 err / 0 NaN (n=15) | 0 (n=15) |
-| `new_vector` | 0.844 (n=15) | 0.549 (n=15) | 0.663 (n=15) | 0.967 (n=15) | 0 err / 0 NaN (n=15) | 0 (n=15) |
-| `agentic_v2` | 0.875 (n=8) | 0.739 (n=8) | 0.894 (n=8) | 0.875 (n=8) | 0 err / 8 NaN (n=10) | 1 (n=10) |
+| `baseline` | 1.000 (n=15) | 0.654 (n=15) | 0.583 (n=15) | 0.967 (n=15) | 0 err / 0 NaN (n=15) | 1 (n=15) |
+| `new_vector` | 0.844 (n=15) | 0.549 (n=15) | 0.663 (n=15) | 0.967 (n=15) | 0 err / 0 NaN (n=15) | 3 (n=15) |
+| `agentic_v2` | 0.927 (n=15) | 0.703 (n=15) | 0.684 (n=15) | 0.900 (n=15) | 0 err / 0 NaN (n=15) | 2 (n=15) |
+
+*Abstained = saved agent flag OR existing keyword heuristic, matched by question ID. NaN counts missing/non-finite metric cells, not rows.*
+
+### RAGAS Sensitivity Analysis (Excluding Flagged Abstentions)
+
+The original table includes all scored answerable questions. This secondary analysis excludes flagged refusals; the heuristic can misclassify answers and subsets can differ by configuration.
+
+| Config | Faithfulness | Answer Relevancy | Context Precision | Context Recall | Rows retained |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `baseline` | 1.000 (n=14) | 0.701 (n=14) | 0.624 (n=14) | 1.000 (n=14) | 14/15 |
+| `new_vector` | 0.972 (n=12) | 0.686 (n=12) | 0.646 (n=12) | 1.000 (n=12) | 12/15 |
+| `agentic_v2` | 1.000 (n=13) | 0.750 (n=13) | 0.713 (n=13) | 0.962 (n=13) | 13/15 |
 
 ## Manual Check
 - Manual check not completed yet.
@@ -87,3 +99,4 @@
 - **(f) No winner claimed:** Results are dev-only (`n` is small); no conclusion about which configuration is better should be drawn from dev alone.
 - **(g) Abstention trade-off:** Abstention on `unanswerable` questions is only meaningful together with false abstention on answerable ones (`single_doc` + `multi_doc`).
 - **(h) RAGAS judge caveats:** LLM-judge scores are noisy; target `n = 15` per config (check actual `n` in table); the judge is the same model family as the generator (`gemini-2.5-flash` judging `gemini-2.5-flash`, self-preference risk). Dev split only; held-out test split not run; no conclusion about a best config.
+- **(i) RAGAS sensitivity caveat:** Refusals are not ordinary answers. Score means can reflect different refusal rates; the exclusion analysis is descriptive, not a paired comparison. Near-perfect faithfulness may reflect judge leniency or easy questions.

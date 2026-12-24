@@ -385,19 +385,60 @@ def generate_report() -> None:
             "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
         ]
         ragas_dfs: dict[str, pd.DataFrame] = {}
+        sensitivity_rows = []
+        ragas_metrics = ("faithfulness", "answer_relevancy", "context_precision", "context_recall")
+
         for cfg_name, rpath in ragas_found:
-            rdf = pd.read_csv(rpath)
+            rdf = pd.read_csv(rpath, dtype={"id": str})
+            source = dict(abs_configs).get(cfg_name)
+
+            if source is None:
+                raise ValueError(f"Missing saved dev answers for {cfg_name}")
+
+            source = source[source["category"].isin(["single_doc", "multi_doc"])].copy()
+            source["id"] = source["id"].astype("string")
+
+            if (source["id"].isna().any() or source["id"].duplicated().any()
+                    or rdf["id"].isna().any() or rdf["id"].duplicated().any()):
+                raise ValueError(f"Missing or duplicate question IDs for {cfg_name}")
+
+            if not source["split"].eq("dev").all():
+                raise ValueError(f"Unexpected split for {cfg_name}")
+
+            if not set(rdf["id"]).issubset(set(source["id"])):
+                raise ValueError(f"RAGAS IDs do not match saved answerable dev IDs for {cfg_name}")
+
+            heuristic = source["answer"].fillna("").apply(is_abstention)
+            agent = source.get("agent_abstained", pd.Series(False, index=source.index))
+            agent = agent.map(lambda value: str(value).strip().lower() in {"true", "1", "1.0"})
+
+            flagged_ids = set(source.loc[heuristic | agent, "id"])
+            abstained = rdf["id"].isin(flagged_ids)
+
             ragas_dfs[cfg_name] = rdf
-            mcols = []
-            nan_cells = 0
-            for mc in ("faithfulness", "answer_relevancy", "context_precision", "context_recall"):
-                series = pd.to_numeric(rdf[mc], errors="coerce") if mc in rdf.columns else pd.Series(dtype=float)
-                vals = series.dropna()
-                nan_cells += int(series.isna().sum())
-                mcols.append(f"{vals.mean():.3f} (n={len(vals)})" if len(vals) else "N/A (n=0)")
+            scores = rdf.reindex(columns=ragas_metrics).apply(pd.to_numeric, errors="coerce")
+            scores = scores.replace([np.inf, -np.inf], np.nan)
+
+            mcols = [_fmt_metric(scores[mc]) for mc in ragas_metrics]
+            nan_cells = int(scores.isna().sum().sum())
             errs = int((rdf["error"].fillna("") != "").sum()) if "error" in rdf.columns else 0
-            abst = int(rdf["abstained"].fillna(False).astype(bool).sum()) if "abstained" in rdf.columns else 0
+            abst = int(abstained.sum())
+
             lines.append(f"| `{cfg_name}` | " + " | ".join(mcols) + f" | {errs} err / {nan_cells} NaN (n={len(rdf)}) | {abst} (n={len(rdf)}) |")
+
+            kept = scores.loc[~abstained]
+            kept_cols = [_fmt_metric(kept[mc]) for mc in ragas_metrics]
+
+            sensitivity_rows.append(f"| `{cfg_name}` | " + " | ".join(kept_cols) + f" | {len(kept)}/{len(rdf)} |")
+
+        lines += [
+            "", "*Abstained = saved agent flag OR existing keyword heuristic, matched by question ID. NaN counts missing/non-finite metric cells, not rows.*",
+            "", "### RAGAS Sensitivity Analysis (Excluding Flagged Abstentions)", "",
+            "The original table includes all scored answerable questions. This secondary analysis excludes flagged refusals; the heuristic can misclassify answers and subsets can differ by configuration.", "",
+            "| Config | Faithfulness | Answer Relevancy | Context Precision | Context Recall | Rows retained |",
+            "| :--- | :---: | :---: | :---: | :---: | :---: |",
+            *sensitivity_rows,
+        ]
 
         noise_path = RESULTS_DIR / "ragas_noise_check.csv"
         if noise_path.exists():
@@ -469,6 +510,7 @@ def generate_report() -> None:
         "- **(f) No winner claimed:** Results are dev-only (`n` is small); no conclusion about which configuration is better should be drawn from dev alone.",
         "- **(g) Abstention trade-off:** Abstention on `unanswerable` questions is only meaningful together with false abstention on answerable ones (`single_doc` + `multi_doc`).",
         "- **(h) RAGAS judge caveats:** LLM-judge scores are noisy; target `n = 15` per config (check actual `n` in table); the judge is the same model family as the generator (`gemini-2.5-flash` judging `gemini-2.5-flash`, self-preference risk). Dev split only; held-out test split not run; no conclusion about a best config.",
+        "- **(i) RAGAS sensitivity caveat:** Refusals are not ordinary answers. Score means can reflect different refusal rates; the exclusion analysis is descriptive, not a paired comparison. Near-perfect faithfulness may reflect judge leniency or easy questions.",
     ]
 
     report_path = RESULTS_DIR / "baseline_report.md"
