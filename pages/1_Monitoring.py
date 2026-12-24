@@ -1,0 +1,253 @@
+"""Read-only, local query monitoring. No model or provider calls."""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import altair as alt
+import pandas as pd
+import streamlit as st
+
+from core.query_log import DEFAULT_PATH
+
+REFERENCE_MODEL = "gemini-2.5-flash"
+REFERENCE_URL = "https://developers.googleblog.com/en/gemini-2-5-thinking-model-updates/"
+
+
+def number(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if math.isfinite(value) and value >= 0:
+            return value
+    return None
+
+
+def flag(value):
+    return value if isinstance(value, bool) else None
+
+
+def read_records(path):
+    records, skipped = [], 0
+    with Path(path).open(encoding="utf-8") as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+                if not isinstance(record, dict):
+                    raise ValueError("Not a JSON object")
+            except ValueError:
+                skipped += 1
+                continue
+            records.append(record)
+    return records, skipped
+
+
+def normalise(records):
+    rows = []
+    for i, r in enumerate(records, 1):
+        g = r.get("guardrails")
+        g = g if isinstance(g, dict) else {}
+        nodes = r.get("latency_by_node_ms")
+        nodes = nodes if isinstance(nodes, dict) else {}
+        model = r.get("llm_model")
+        model = model.removeprefix("models/") if isinstance(model, str) else None
+        mode = r.get("mode")
+        mode = mode if mode in ("standard", "agentic") else "unknown"
+        score = g.get("support_score")
+        score_known = isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(score)
+        rows.append({
+            "query": i,
+            "mode": mode,
+            "model": model,
+            "blocked": flag(r.get("blocked")),
+            "abstained": flag(r.get("abstained")),
+            "latency_ms": number(r.get("latency_ms")),
+            "llm_calls": number(r.get("llm_calls")),
+            "llm_attempts": number(r.get("llm_attempts")),
+            "input_tokens": number(r.get("input_tokens")),
+            "output_tokens": number(r.get("output_tokens")),
+            "complete": flag(r.get("token_usage_complete")),
+            "low_support": flag(g.get("low_support")) if score_known else None,
+            "nodes": {k: number(v) for k, v in nodes.items() if number(v) is not None},
+        })
+    return pd.DataFrame(rows)
+
+
+def estimate_cost(df, input_rate, output_rate):
+    """Reference-rate estimate on complete observations of the exact model."""
+    eligible = (
+        df["complete"].eq(True)
+        & df["model"].eq(REFERENCE_MODEL)
+        & df["input_tokens"].notna()
+        & df["output_tokens"].notna()
+    )
+    costs = (df["input_tokens"] * input_rate + df["output_tokens"] * output_rate) / 1_000_000
+    return costs.where(eligible)
+
+
+def count_rate(series):
+    known = series.dropna()
+    if len(known) == 0:
+        return "N/A (n=0)"
+    yes = int(known.eq(True).sum())
+    return f"{yes}/{len(known)} ({yes / len(known):.1%})"
+
+
+def summarize(df):
+    normal = df[df["blocked"].eq(False)]
+    latency = normal["latency_ms"].dropna() / 1000
+    observed = df[df["input_tokens"].notna() & df["output_tokens"].notna()]
+    complete = observed["complete"].eq(True).sum()
+    costs = df["cost"].dropna()
+    return {
+        "Requests": len(df),
+        "Blocked": count_rate(df["blocked"]),
+        "Latency n": len(latency),
+        "Median latency (s)": round(latency.median(), 2) if len(latency) else None,
+        "P95 latency (s)": round(latency.quantile(.95), 2) if len(latency) else None,
+        "Input tokens": int(observed["input_tokens"].sum()) if len(observed) else None,
+        "Output tokens": int(observed["output_tokens"].sum()) if len(observed) else None,
+        "Token records": len(observed),
+        "Complete token records": int(complete),
+        "Reference cost (USD)": float(costs.sum()) if len(costs) else None,
+        "Cost records": len(costs),
+        "Abstained (agentic)": count_rate(normal.loc[normal["mode"].eq("agentic"), "abstained"]),
+        "Low support": count_rate(normal["low_support"]),
+    }
+
+
+def main():
+    st.set_page_config(page_title="Monitoring", layout="wide")
+    st.title("RAG monitoring")
+    st.caption("Local query-log observations • read-only • no API calls")
+
+    try:
+        records, skipped = read_records(DEFAULT_PATH)
+    except FileNotFoundError:
+        st.info("No query log yet. Enable QUERY_LOG_ENABLED and run a sample query in the main app.")
+        return
+    except (OSError, UnicodeError):
+        st.warning("Could not read the local query log.")
+        return
+    if skipped:
+        st.warning(f"Skipped {skipped} malformed JSONL records.")
+    if not records:
+        st.info("No valid query records yet.")
+        return
+
+    df = normalise(records)
+    mode = st.selectbox("Pipeline", ["All", *sorted(df["mode"].unique())])
+    if mode != "All":
+        df = df[df["mode"].eq(mode)].copy()
+
+    with st.expander("Reference cost assumptions"):
+        st.markdown(
+            "Historical Gemini 2.5 Flash text paid-tier rates "
+            f"([Google's 2025 announcement]({REFERENCE_URL})). "
+            "Current rates for this exact model could not be verified. "
+            "Adjust these assumptions if you have confirmed rates."
+        )
+        c1, c2 = st.columns(2)
+        input_rate = c1.number_input("USD per million input tokens", min_value=0.0, value=0.30, step=0.05)
+        output_rate = c2.number_input("USD per million output tokens", min_value=0.0, value=2.50, step=0.05)
+        st.caption("Not an invoice: excludes unreported usage, hidden retries and any separate "
+                   "reasoning, cache or other charges not reflected in the recorded token counts. "
+                   "Actual free-tier charges may be zero.")
+    df["cost"] = estimate_cost(df, input_rate, output_rate)
+    s = summarize(df)
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Logged requests", s["Requests"])
+    c2.metric("Input tokens", f'{s["Input tokens"]:,}' if s["Input tokens"] is not None else "N/A")
+    c3.metric("Output tokens", f'{s["Output tokens"]:,}' if s["Output tokens"] is not None else "N/A")
+    cost = s["Reference cost (USD)"]
+    c4.metric("Reference cost", f"${cost:.6f}" if cost is not None else "N/A")
+    st.caption(f'Token records: {s["Token records"]}/{len(df)}; complete: '
+               f'{s["Complete token records"]}/{len(df)}; cost-eligible: {s["Cost records"]}/{len(df)}. '
+               "Token totals include observed partial counts; legacy missing counts are not zero.")
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Median latency", f'{s["Median latency (s)"]:.2f} s' if s["Latency n"] else "N/A")
+    c2.metric("Blocked", s["Blocked"])
+    c3.metric("Agentic abstentions", s["Abstained (agentic)"])
+    c4.metric("Low support", s["Low support"])
+    st.caption(f'Latency excludes blocked and unknown-status requests (n={s["Latency n"]}). '
+               "Rates use known flags only; low support is an embedding heuristic, not a hallucination rate.")
+
+    st.subheader("Pipeline comparison")
+    comparison = pd.DataFrame([{"Pipeline": name, **summarize(group)}
+                               for name, group in df.groupby("mode")])
+    st.dataframe(comparison, hide_index=True, use_container_width=True)
+
+    c1, c2 = st.columns(2)
+    normal = df[df["blocked"].eq(False) & df["latency_ms"].notna()].copy()
+    with c1:
+        st.subheader("Latency by request")
+        if not normal.empty:
+            normal["Seconds"] = normal["latency_ms"] / 1000
+            chart = alt.Chart(
+                normal[["query", "mode", "Seconds"]]
+            ).mark_circle(size=60).encode(
+                x=alt.X("query:Q", title="Log sequence"),
+                y=alt.Y("Seconds:Q", title="Latency (s)",
+                        scale=alt.Scale(zero=True)),
+                color=alt.Color("mode:N", title="Pipeline"),
+                tooltip=["query:Q", "mode:N", "Seconds:Q"],
+            )
+            st.altair_chart(chart, use_container_width=True)
+            st.caption("Log order, excluding blocked requests; not a controlled latency benchmark.")
+        else:
+            st.info("No eligible latency records.")
+    with c2:
+        st.subheader("Observed tokens by pipeline")
+        known = df.dropna(subset=["input_tokens", "output_tokens"])
+        if not known.empty:
+            totals = known.groupby("mode")[["input_tokens", "output_tokens"]].sum()
+            token_long = totals.rename(columns={
+                "input_tokens": "Input",
+                "output_tokens": "Output"
+            }).reset_index().melt(
+                id_vars="mode",
+                var_name="Token type",
+                value_name="Tokens"
+            )
+            chart = alt.Chart(token_long).mark_bar().encode(
+                x=alt.X("Tokens:Q", stack="zero",
+                        scale=alt.Scale(zero=True)),
+                y=alt.Y("mode:N", title="Pipeline"),
+                color=alt.Color("Token type:N"),
+                tooltip=["mode:N", "Token type:N", "Tokens:Q"],
+            )
+            st.altair_chart(chart, use_container_width=True)
+            st.caption(f"Observed sums, not normalized per request (n={len(known)}).")
+        else:
+            st.info("No observed token counts.")
+
+    node_rows = [{"Node": k, "Seconds": v / 1000}
+                 for nodes in normal["nodes"] for k, v in nodes.items()]
+    if node_rows:
+        st.subheader("Agent node latency")
+        node_summary = pd.DataFrame(node_rows).groupby("Node")["Seconds"].agg(["mean", "count"])
+        chart = alt.Chart(
+            node_summary.reset_index()
+        ).mark_bar().encode(
+            x=alt.X("mean:Q", title="Mean seconds",
+                    scale=alt.Scale(zero=True)),
+            y=alt.Y("Node:N", sort="-x"),
+            tooltip=["Node:N", "mean:Q", "count:Q"],
+        )
+        st.altair_chart(chart, use_container_width=True)
+        st.dataframe(node_summary.rename(columns={"mean": "Mean seconds", "count": "Queries with node"}),
+                     use_container_width=True)
+        st.caption("Node times are cumulative within each recorded request; nodes may run more than once.")
+
+    with st.expander("Recent records (no question text)"):
+        columns = ["query", "mode", "model", "blocked", "latency_ms", "llm_calls",
+                   "llm_attempts", "input_tokens", "output_tokens", "complete", "cost"]
+        st.dataframe(df[columns].tail(20).iloc[::-1], hide_index=True, use_container_width=True)
+
+    st.caption("Sample/demo data only. Do not expose a monitoring page containing real user activity publicly.")
+
+
+if __name__ == "__main__":
+    main()
