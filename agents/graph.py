@@ -21,6 +21,7 @@ from agents.prompts import (
 from core.config import Settings, get_settings
 from core.logging import get_logger
 from core.schemas import AnswerResponse, RetrievedChunk
+from core.token_usage import new_usage, record_attempt, record_response, usage_fields
 from generation.llm import extract_text
 from guardrails.apply import (
     blocked_response,
@@ -63,6 +64,7 @@ class AgentState(TypedDict, total=False):
     trace: list[dict[str, object]]
     llm_calls: int
     guard_flags: list[str]
+    token_usage: dict[str, int]
 
 
 def _serialize_chunks(chunks: list[RetrievedChunk]) -> list[dict]:
@@ -92,11 +94,14 @@ def _parse_json_object(raw: str) -> dict | None:
             return None
 
 
-def _invoke_llm_with_retry(llm, prompt: str, max_attempts: int = 3) -> str:
+def _invoke_llm_with_retry(llm, prompt: str, max_attempts: int = 3, usage: dict | None = None) -> str:
     last_exc: Exception | None = None
     for attempt in range(1, max_attempts + 1):
         try:
-            return extract_text(llm.invoke(prompt).content)
+            record_attempt(usage)
+            response = llm.invoke(prompt)
+            record_response(usage, response)
+            return extract_text(response.content)
         except Exception as exc:
             last_exc = exc
             is_transient = any(m in str(exc).lower() for m in _TRANSIENT_MARKERS)
@@ -144,13 +149,17 @@ def build_agent_graph(
     top_k = s.top_k
     is_v2 = agent_version == "v2"
 
+    def invoke_with_usage(state: AgentState, prompt: str) -> tuple[str, dict]:
+        usage = dict(state.get("token_usage", new_usage()))
+        return _invoke_llm_with_retry(llm, prompt, usage=usage), usage
+
     def route_and_condense(state: AgentState) -> dict:
         t0 = time.perf_counter()
         prompt = ROUTE_AND_CONDENSE_PROMPT.format(
             history=_format_history(state.get("history", []), history_window),
             question=state["question"],
         )
-        raw = _invoke_llm_with_retry(llm, prompt)
+        raw, usage = invoke_with_usage(state, prompt)
         parsed = _parse_json_object(raw)
         if parsed is None:
             logger.warning("route_and_condense JSON parse failed; falling back to retrieval.")
@@ -169,13 +178,14 @@ def build_agent_graph(
             "attempts": 0,
             "duplicate_rewrite": False,
             "llm_calls": state.get("llm_calls", 0) + 1,
+            "token_usage": usage,
             "trace": _trace_step(state, "route_and_condense", info, t0),
         }
 
     def direct_answer(state: AgentState) -> dict:
         t0 = time.perf_counter()
         prompt = DIRECT_ANSWER_PROMPT.format(question=state["question"])
-        answer = _invoke_llm_with_retry(llm, prompt)
+        answer, usage = invoke_with_usage(state, prompt)
         history = list(state.get("history", [])) + [
             {"role": "user", "content": state["question"]},
             {"role": "assistant", "content": answer},
@@ -186,6 +196,7 @@ def build_agent_graph(
             "abstained": False,
             "history": history,
             "llm_calls": state.get("llm_calls", 0) + 1,
+            "token_usage": usage,
             "trace": _trace_step(state, "direct_answer", "answered without retrieval", t0),
         }
 
@@ -218,7 +229,7 @@ def build_agent_graph(
             question=state.get("standalone_query") or state["question"],
             context=_format_context(chunks),
         )
-        raw = _invoke_llm_with_retry(llm, prompt)
+        raw, usage = invoke_with_usage(state, prompt)
         parsed = _parse_json_object(raw)
         if parsed is None:
             logger.warning("grade JSON parse failed; falling back to sufficient=True.")
@@ -228,6 +239,7 @@ def build_agent_graph(
         return {
             "grade": g,
             "llm_calls": state.get("llm_calls", 0) + 1,
+            "token_usage": usage,
             "trace": _trace_step(state, "grade", f"sufficient={g['sufficient']} ({g['reason']})", t0),
         }
 
@@ -246,7 +258,8 @@ def build_agent_graph(
             prompt = REWRITE_QUERY_PROMPT.format(
                 question=state["question"], previous_query=prev_q, reason=reason
             )
-        new_q = _invoke_llm_with_retry(llm, prompt).strip().strip('"')
+        raw, usage = invoke_with_usage(state, prompt)
+        new_q = raw.strip().strip('"')
         attempts = state.get("attempts", 0) + 1
         seen_norm = {_norm(q) for q in seen} if is_v2 else {_norm(prev_q)}
         if not new_q or _norm(new_q) in seen_norm:
@@ -255,6 +268,7 @@ def build_agent_graph(
                 "attempts": attempts,
                 "duplicate_rewrite": True,
                 "llm_calls": state.get("llm_calls", 0) + 1,
+                "token_usage": usage,
                 "trace": _trace_step(state, "rewrite_query", "duplicate query -> stopping retries", t0),
             }
         return {
@@ -263,6 +277,7 @@ def build_agent_graph(
             "attempts": attempts,
             "duplicate_rewrite": False,
             "llm_calls": state.get("llm_calls", 0) + 1,
+            "token_usage": usage,
             "trace": _trace_step(state, "rewrite_query", f"attempt {attempts}: '{new_q}'", t0),
         }
 
@@ -274,7 +289,7 @@ def build_agent_graph(
             context=_format_context(sources),
             question=state.get("standalone_query") or state["question"],
         )
-        answer = _invoke_llm_with_retry(llm, prompt)
+        answer, usage = invoke_with_usage(state, prompt)
         history = list(state.get("history", [])) + [
             {"role": "user", "content": state["question"]},
             {"role": "assistant", "content": answer},
@@ -285,6 +300,7 @@ def build_agent_graph(
             "abstained": False,
             "history": history,
             "llm_calls": state.get("llm_calls", 0) + 1,
+            "token_usage": usage,
             "trace": _trace_step(state, "generate", f"generated answer from {len(sources)} source(s)", t0),
         }
 
@@ -366,6 +382,7 @@ def run_agent(
             "attempts": 0,
             "duplicate_rewrite": False,
             "guard_flags": [],
+            "token_usage": new_usage(),
         },
         config={"configurable": {"thread_id": thread_id}},
     )
@@ -388,6 +405,7 @@ def run_agent(
         standalone_query=final_state.get("standalone_query"),
         abstained=abstained,
         guardrails=guardrails,
+        **usage_fields(final_state.get("token_usage")),
     )
     log_response(question, response, "agentic", s)
     return response

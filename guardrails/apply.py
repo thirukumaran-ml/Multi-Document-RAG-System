@@ -10,6 +10,7 @@ import time
 
 from core.query_log import log_query
 from core.schemas import AnswerResponse
+from core.token_usage import new_usage, usage_fields
 from guardrails.injection import GuardResult, check_input, flag_chunks
 from guardrails.output_checks import default_embed_fn, groundedness, verify_citations
 
@@ -39,6 +40,8 @@ def blocked_response(guard: GuardResult, started: float | None = None) -> Answer
         sources=[],
         latency_ms=latency,
         guardrails={"blocked": True, "input_flags": list(guard.flags)},
+        llm_calls=0,
+        **usage_fields(new_usage()),
     )
 
 
@@ -111,12 +114,20 @@ def log_response(question: str, response: AnswerResponse, mode: str, settings) -
     log_query(
         {
             "mode": mode,
-            "retrieval_mode": getattr(settings, "retrieval_mode", None),
+            "retrieval_mode": getattr(
+                settings, "agent_retrieval_mode" if mode == "agentic" else "retrieval_mode", None
+            ),
+            "llm_model": getattr(settings, "llm_model", None),
             "question": question,
             "latency_ms": response.latency_ms,
             "latency_by_node_ms": _node_ms(getattr(response, "trace", None)),
             "attempts": getattr(response, "attempts", None),
             "llm_calls": getattr(response, "llm_calls", None),
+            "llm_attempts": response.llm_attempts,
+            "usage_calls": response.usage_calls,
+            "input_tokens": response.input_tokens,
+            "output_tokens": response.output_tokens,
+            "token_usage_complete": response.token_usage_complete,
             "abstained": getattr(response, "abstained", None),
             "blocked": bool(g.get("blocked", False)),
             "n_sources": len(response.sources or []),

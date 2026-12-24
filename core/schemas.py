@@ -91,6 +91,11 @@ class AnswerResponse(BaseModel):
     trace: list[dict[str, object]] | None = None
     attempts: int | None = Field(default=None, ge=0)
     llm_calls: int | None = Field(default=None, ge=0)
+    llm_attempts: int | None = Field(default=None, ge=0)
+    usage_calls: int | None = Field(default=None, ge=0)
+    input_tokens: int | None = Field(default=None, ge=0)
+    output_tokens: int | None = Field(default=None, ge=0)
+    token_usage_complete: bool | None = None
     standalone_query: str | None = None
     abstained: bool | None = None
 

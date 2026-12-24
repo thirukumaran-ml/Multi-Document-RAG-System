@@ -8,6 +8,7 @@ from core.config import Settings, get_settings
 from core.exceptions import EmptyDocumentError, LLMError, RateLimitError
 from core.logging import get_logger
 from core.schemas import AnswerResponse, Chunk, QueryRequest, RetrievedChunk
+from core.token_usage import new_usage, record_attempt, record_response, usage_fields
 from generation.llm import extract_text, load_llm
 from generation.prompts import build_prompt
 from guardrails.apply import (
@@ -184,13 +185,15 @@ class RAGPipeline:
     # LLM INVOCATION WITH RETRIES
     # ==========================================
 
-    def _invoke_with_retry(self, prompt: str, max_attempts: int = 3) -> str:
+    def _invoke_with_retry(self, prompt: str, max_attempts: int = 3, usage: dict | None = None) -> str:
         """Invoke the LLM with exponential backoff on transient errors."""
         last_exc: Exception | None = None
 
         for attempt in range(1, max_attempts + 1):
             try:
+                record_attempt(usage)
                 response = self.llm.invoke(prompt)
+                record_response(usage, response)
                 return extract_text(response.content)
             except Exception as exc:
                 last_exc = exc
@@ -224,6 +227,8 @@ class RAGPipeline:
             return AnswerResponse(
                 answer="Please upload and process PDF files first.",
                 sources=[],
+                llm_calls=0,
+                **usage_fields(new_usage()),
             )
 
         start_time = time.perf_counter()
@@ -264,6 +269,9 @@ class RAGPipeline:
                 sources=[],
                 latency_ms=round((time.perf_counter() - start_time) * 1000, 2),
                 guardrails={"chunk_flags": chunk_flags},
+                abstained=True,
+                llm_calls=0,
+                **usage_fields(new_usage()),
             )
             log_response(question, response, "standard", self.settings)
             return response
@@ -272,8 +280,9 @@ class RAGPipeline:
         prompt = build_prompt(context=context, question=request.question)
 
         generated = True
+        usage = new_usage()
         try:
-            answer = self._invoke_with_retry(prompt)
+            answer = self._invoke_with_retry(prompt, usage=usage)
         except RateLimitError:
             generated = False
             logger.warning("Gemini API quota exceeded; returning top-1 chunk fallback.")
@@ -310,6 +319,8 @@ class RAGPipeline:
             sources=retrieved_chunks,
             latency_ms=latency_ms,
             guardrails=guardrails,
+            llm_calls=int(generated),
+            **usage_fields(usage),
         )
         log_response(question, response, "standard", self.settings)
         return response
