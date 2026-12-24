@@ -22,11 +22,21 @@ from core.exceptions import (
 from agents.graph import build_agent_graph, run_agent
 from core.logging import get_logger
 from generation.rag_pipeline import RAGPipeline, build_retrieval_strategy
+from guardrails.apply import guardrail_warnings
 from retrieval.embeddings import load_embedding_model
 from retrieval.reranker import CrossEncoderReranker
 
 logger = get_logger(__name__)
 settings = get_settings()
+
+
+def _render_guardrails(guardrails: dict | None) -> None:
+    if not guardrails:
+        return
+    for warning in guardrail_warnings(guardrails):
+        st.warning(warning)
+    with st.expander("Guardrails"):
+        st.json(guardrails)
 
 
 @st.cache_resource
@@ -276,6 +286,8 @@ if "rag" in st.session_state:
             st.markdown(
                 message["content"]
             )
+            if message["role"] == "assistant":
+                _render_guardrails(message.get("guardrails"))
 
     # User Input
 
@@ -311,6 +323,7 @@ if "rag" in st.session_state:
             trace = None
             attempts = None
             llm_calls = None
+            guardrails = None
             try:
                 if agentic_mode:
                     graph = _get_or_build_agent_graph(st.session_state.rag)
@@ -332,6 +345,7 @@ if "rag" in st.session_state:
                 answer = result.answer
 
                 sources = result.sources
+                guardrails = result.guardrails if settings.guardrails_enabled else None
             except ValidationError as exc:
                 answer = f"⚠️ Invalid question: {exc.errors()[0]['msg']}"
                 sources = []
@@ -348,7 +362,8 @@ if "rag" in st.session_state:
         st.session_state.messages.append(
             {
                 "role": "assistant",
-                "content": answer
+                "content": answer,
+                "guardrails": guardrails
             }
         )
 
@@ -361,6 +376,7 @@ if "rag" in st.session_state:
             st.markdown(
                 answer
             )
+            _render_guardrails(guardrails)
 
             with st.expander(
                 "📚 Sources Used"
