@@ -6,7 +6,27 @@
 
 ---
 
-## 1. Project Overview
+## Current handover — 24 December 2026 (read first)
+
+**Goal:** A technically sound, small, explained and deployable Agentic RAG portfolio project for a B.Sc. Statistics graduate and M.Sc. Applied Data Science student targeting Data Scientist, Data Analyst and BI Analyst roles. Do not repeat completed work or tune models unnecessarily. Sections 1–13 preserve the original baseline snapshot; Sections 14–18 preserve implementation history. Their old statuses and plans are historical and superseded by this summary and Sections 19–21.
+
+### Verified checkpoint
+
+- Current development branch: `agentic-rag-upgrade`; clean and synchronized with GitHub at `69e61159`. Remote tag `v5-ragas-eval` points to the same commit, `69e611592c827697dfed4d0a8607d6453a7a2fea`.
+- `main` synchronized at `0e713118` (earlier dev-container merge), not merged with the upgrade branch. Preserve original backup `backup-original-rag` at `e3a95f95`.
+- Latest local suite: **88 passed, 1 pytest/anyio deprecation warning, 16.12 s**, with evaluation flags off in the terminal. Earlier run: 88 passed, 1 warning, 43.59 s. Dedicated guardrail integration-test file absent; a guardrails-on smoke test remains.
+- Phase 1–4.1: completed; Phase 5 automated dev RAGAS evaluation: completed; manual evaluation: pending; Phase 6: partly complete (guardrails integrated and pushed; UI, targeted integration coverage, offline evaluation and docs outstanding); Phases 7–9: pending.
+- The held-out test split has not been run. No additional dev RAGAS calls are needed.
+
+### Working agreement
+
+The owner runs Windows PowerShell commands in the local repo and pastes results; the AI does not execute there. Work only on the upgrade branch, one step at a time. Request exact relevant files before assuming signatures or schemas. Provide complete files or anchor-checked patches that write nothing on mismatch. Explain each result with n, caveats, commit message and next step. Avoid adding dependencies without approval, keep tests mock-only and under about 40 s, and cache/resume Gemini calls. Main app and tests use `testenv`; RAGAS uses separate `evalenv` pinned to 0.4.4. Never edit frozen `baseline/` or `evaluation/benchmark.json`; never edit the backup branch. Never commit secrets, data, vector stores, logs or raw evaluation results. Run evaluations with both `GUARDRAILS_ENABLED=false` and `QUERY_LOG_ENABLED=false`; enable both for actual app smoke tests. Use the held-out test exactly once at the end. Do not tune pre-declared settings on dev; clearly label dev-informed decisions. Report n and do not claim superiority with small dev samples.
+
+**Next action:** Inspect existing manual-review CSV headers and completion counts so correctness can be attributed to the right answers. Then finish Phase 6.
+
+---
+
+## 1. Project Overview (Historical Baseline Snapshot)
 
 ### Project Name and Objective
 - **Project Name:** PDF Question Answering System (RAG) (also titled **AI Document Assistant (RAG)** in `README.md`)
@@ -600,7 +620,9 @@ On branch `agentic-rag-upgrade`, the project foundation was refactored while pre
 - **Report (`evaluation/run_eval.py`, `evaluation/results/baseline_report.md`):** Added the **Abstention & False-Abstention Summary** table (separate columns for heuristic vs agent flag, unanswerable vs answerable) and noted the abstention/false-abstention trade-off in **How to Read This Report**.
 - **Checkpoint serialization (`agents/graph.py`):** Stored `chunks` and `sources` as JSON-serializable dicts in `AgentState` (`_serialize_chunks` / `_deserialize_chunks`); verified zero warnings under `LANGGRAPH_STRICT_MSGPACK=true`.
 
-### Open Design Decisions for Owner (Not Implemented)
+### Historical Design Decisions Before Phase 5
+
+Rewrite and evidence selection were subsequently addressed in the limited forms described in Section 19. Clarification and latency tuning are out of scope.
 1. **Rewrite prompt preserves key terms:** Keep original nouns/numbers and add at most a few synonyms instead of dropping specifics (as happened in `q021`). *Trade-off:* reduces topic drift during retries, at the risk of narrower lexical recall when the original phrasing mismatches the document.
 2. **Keep best attempt's evidence instead of last attempt:** Track the highest-scoring or first-sufficient chunk pool rather than overwriting `chunks` on every retry. *Trade-off:* prevents a bad rewrite from degrading final sources (e.g., `q012`/`q021`), but adds small state/scoring logic to choose which attempt wins.
 3. **Add a clarification route for ambiguous questions:** Extend `route_and_condense` to detect underspecified queries and ask a clarifying question directly. *Trade-off:* improves UX on ambiguous queries without extra LLM calls, at the risk of false positives asking for clarification on answerable short queries.
@@ -630,22 +652,109 @@ On branch `agentic-rag-upgrade`, the project foundation was refactored while pre
 | `agentic` | 0.733 (n=15) | 0.800 (n=15) | 0.933 (n=15) | 0.744 (n=15) | 0.797 (n=15) | 1.000 (n=4) | 0.067 (n=15) | 0.74 | 4.22 | 15570.3 / 8798.8 / 49902.9 / 56348.2 (n=23) |
 | `agentic_v2` | 0.867 (n=15) | 0.867 (n=15) | 1.000 (n=15) | 0.789 (n=15) | 0.897 (n=15) | 1.000 (n=4) | 0.067 (n=15) | 0.78 | 4.30 | 14543.5 / 9959.2 / 41216.4 / 49907.9 (n=23) |
 
-**RAGAS (dev, answerable questions only):**
+**Final RAGAS results (dev, all answerable questions):**
 
-| Config | Faithfulness | Answer Relevancy | Context Precision | Context Recall | NaN/Failed | Abstained |
+| Config | Faithfulness | Answer Relevancy | Context Precision | Context Recall | NaN/Failed | Flagged abstentions |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `baseline` | 1.000 (n=15) | 0.654 (n=15) | 0.583 (n=15) | 0.967 (n=15) | 0 err / 0 NaN (n=15) | 0 (n=15) |
-| `new_vector` | 0.844 (n=15) | 0.549 (n=15) | 0.663 (n=15) | 0.967 (n=15) | 0 err / 0 NaN (n=15) | 0 (n=15) |
-| `agentic_v2` | 1.000 (n=3) | 0.903 (n=3) | 0.983 (n=3) | 1.000 (n=3) | 0 err / 8 NaN (n=5) | 0 (n=5) |
+| `baseline` | 1.000 (n=15) | 0.654 (n=15) | 0.583 (n=15) | 0.967 (n=15) | 0 err / 0 NaN | 1/15 |
+| `new_vector` | 0.844 (n=15) | 0.549 (n=15) | 0.663 (n=15) | 0.967 (n=15) | 0 err / 0 NaN | 3/15 |
+| `agentic_v2` | 0.927 (n=15) | 0.703 (n=15) | 0.684 (n=15) | 0.900 (n=15) | 0 err / 0 NaN | 2/15 |
 
-### Caveats & Known Issues
-- **Incomplete `agentic_v2` RAGAS file on disk:** `evaluation/results/ragas_agentic_v2.csv` currently contains `5` of `15` rows (`q001, q002, q003, q004, q008`), of which `3` have non-NaN scores (`8` NaN cells). The run was interrupted by a server restart; remaining rows can be resumed later via `evalenv\Scripts\python -m evaluation.ragas_eval run --configs agentic_v2`.
-- **Self-judging bias:** `gemini-2.5-flash` judges answers generated by `gemini-2.5-flash` (self-preference risk). A different judge model is preferable when quota allows.
-- **Noisy LLM judge & small `n`:** Target `n=15` per config; judge scores are noisy, `manual_check.csv` is still unfilled (`0/10`), and the held-out `test` split has not been run. No conclusion about a best config should be drawn.
-- **Deprecated RAGAS 0.4.x imports:** `ragas.metrics` and `LangchainLLMWrapper` emit deprecation warnings in `0.4.4`; they still work cleanly in `evalenv/`.
+Active `ragas_baseline.csv`, `ragas_new_vector.csv`, `ragas_agentic_v2.csv` each contain 15 unique IDs, all four scores populated and no recorded errors. The older `ragas_agentic_v2.bak.csv` contains two missing rows per metric (8 NaN cells) and is excluded from reporting. 45 scored config/question pairs are not 45 independent questions. Confirm identical paired IDs before formal inference.
 
-### Revised Roadmap
-- **Phase 6:** Guardrails-lite (input/output validation, prompt-injection hardening, groundedness/citation checks).
-- **Phase 7:** Monitoring-lite (structured latency, token usage, and cost logging / tracing).
-- **Phase 8:** Proportionate statistics (bootstrap CIs, paired tests, effect sizes) on the per-question CSVs plus **one** held-out `test` split run across all configs together.
-- **Phase 9:** Deployment-lite (minimal FastAPI backend, Docker, Hugging Face Spaces, optional CI).
+**Sensitivity analysis (excluding flagged refusals; descriptive only):**
+
+| Config | Faithfulness | Answer Relevancy | Context Precision | Context Recall | Rows retained |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `baseline` | 1.000 (n=14) | 0.701 (n=14) | 0.624 (n=14) | 1.000 (n=14) | 14/15 |
+| `new_vector` | 0.972 (n=12) | 0.686 (n=12) | 0.646 (n=12) | 1.000 (n=12) | 12/15 |
+| `agentic_v2` | 1.000 (n=13) | 0.750 (n=13) | 0.713 (n=13) | 0.962 (n=13) | 13/15 |
+
+### Reporting correction (verified 24 December 2026)
+
+- The original table counted only the RAGAS CSV abstained flag, which missed standard refusals. In `evaluation/run_eval.py`, join saved dev answer rows by ID and calculate the union of the existing keyword heuristic and agent flag. Agentic v2 keyword heuristic flags 2/15 and agent flag 1/15, union 2/15. Original category-specific saved abstention flag is not sufficient to identify answerable false abstentions.
+- Check missing/duplicate IDs and dev membership; treat non-finite scores as missing. Keep both all-question and sensitivity tables with n. Explicit filenames exclude the backup. Raw scores and frozen benchmark unchanged. Reporting regeneration required zero Gemini calls.
+- `08fb9eb1` fixed retrying blank RAGAS rows and recording exception types; all dev scoring is now complete, and no further dev judge calls are necessary.
+- `69e61159` committed the report update and was pushed. `v5-ragas-eval` was updated before its first push and now refers to that commit (which also includes earlier Phase 6 work). Syntax, anchor mismatch, synthetic reporting, combined abstention, ID guard and backup exclusion checks passed in sandbox. Local tests: 88 passed, 1 warning, 16.12 s; evaluation flags disabled.
+
+### Caveats
+
+Agentic v2 has numerically higher answer relevancy and context precision but lower context recall than both controls on n=15 dev questions; no statistical superiority established. New Vector faithfulness rises from 0.844 (n=15) to 0.972 (n=12) excluding flagged refusals, suggesting refusal behavior contributes to the difference, not proving a causal effect of per-page chunking. Different subset sizes mean the sensitivity table is not a paired comparison. Keyword checks can misclassify; near-perfect faithfulness may be judge leniency or easy questions. Gemini 2.5 Flash judges Gemini-generated answers (self-preference risk). Judge scores are noisy, dev-informed changes are not held-out evidence, and the benchmark is small and LLM-drafted from overlapping texts. Test split not run. RAGAS 0.4.4 and anyio deprecations are not blockers, so no upgrades solely to silence warnings.
+
+Manual evaluation remains pending; the current report says not completed. Existing report code creates a file containing two answer columns and one correctness field. Do not apply one score to multiple configurations; inspect headers and attribute per-answer judgments correctly.
+
+---
+
+## 20. Phase 6: Guardrails-lite — partial, not closed
+
+### Verified commits
+
+| Commit | Change |
+| :--- | :--- |
+| `f6d99a14` | Integrated guardrails into standard and agent pipelines; added guardrails/injection.py, guardrails/output_checks.py, guardrails/apply.py, core/query_log.py and tests/test_guardrails.py; updated graph, pipeline, config and schemas |
+| `18472d0c` | Ignore query logs |
+| `08fb9eb1` | Retry blank RAGAS rows and record exception type |
+| `0e14cf62` | Remove accidentally tracked terminal Git-diff artifact; inspected contents had no visible credentials |
+| `69e61159` | Correct RAGAS abstention reporting and add sensitivity analysis |
+
+All pushed. The temporary `phase6_patch.py` is absent, as expected; do not reapply it. Dedicated `tests/test_guardrails_integration.py` absent. Streamlit warning integration is not verified (app.py did not show guardrails references in source search). No v6 tag yet.
+
+### Guardrail architecture
+
+- Settings fields `guardrails_enabled`, `query_log_enabled` default true; `AnswerResponse.guardrails` is optional. Integration uses shared helpers in guardrails/apply.py for input checking, suspicious chunk screening, output checks, and query logging. Inspect actual function signatures before changes.
+- Input checks use empty/overlong input validation and Unicode-normalized regex prompt injection rules. Rule-based defense is bypassable and can falsely flag valid input. Chunk screening drops suspicious retrieved instructions. Citation checks compare agent-requested citations with retrieved filename/page metadata; not applicable to prompts that do not request citations.
+- Output checks flag rather than block or modify answers. Pre-declared groundedness score: mean across answer sentences of maximum cosine similarity to any retrieved chunk using local all-MiniLM-L6-v2, flag below 0.40. This is a proxy, not hallucination detection. Verify actual implementation before claiming all details work.
+- Query logs go to ignored `logs/queries.jsonl`. Avoid private content and secrets in records or third-party traces. Existing local tests pass, but guardrails-on smoke test and targeted mock integration coverage still needed.
+
+---
+
+## 21. Remaining roadmap — ordered, lean
+
+### A. Manual evaluation (next)
+
+Inspect `evaluation/results/manual_check.csv` and `manual_check_agentic.csv` (if present): headers, IDs or question mapping, sample categories, and completion counts. Keep existing 10-question seed-42 sample where possible. Owner scores each actual answer 0 wrong / 1 partial / 2 correct using saved reference and evidence; correctly handle ambiguous/unanswerable cases. Distinguish agentic v1 and v2 answers. Correct side-by-side reporting if needed so one correctness value is not attributed to all configurations. Report n per config and label exploratory owner review; no extra Gemini calls.
+
+### B. Close Phase 6
+
+1. Request `app.py`, `guardrails/apply.py`, existing guardrail tests and appropriate entry-point sources. Add Streamlit warnings and an expander with guardrail metadata; preserve chat history. Do not guess helper names/signatures.
+2. Add only missing mock integration coverage for blocked query avoiding retrieve/LLM, disabled flags, suspicious chunks, metadata/logging. Reuse mocks, no network or model downloads.
+3. With both flags true, smoke-test normal question, harmless injection test, normal question. Verify block and log records; use only sample PDFs.
+4. Offline guardrail evaluation: 15 synthetic adversarial prompts, 3 poisoned chunks, and 5 owner-written cases without looking at regexes. Report n for input block rate, benign false-positive rate on the 35 frozen benchmark questions (input checks only, not held-out system evaluation), poisoned chunk detections and false flags on saved real chunks. Cite validity on agent answers where metadata exists; do not invent missing file/page metadata. Groundedness: 15 matched and 15 seeded mismatched dev answer/context pairs, group means, AUROC and flag rates at 0.40; no threshold tuning. Use saved results and no Gemini calls; inspect CSV/metadata/benchmark structures first. Report shared author and small n limitations, bypassability and proxy limitations.
+5. README, handover, pytest and tag `v6-guardrails`. Raw results remain ignored. Place the concise guardrail summary in tracked docs or request approval for a specific `guardrail_report.md` exception (currently only baseline_report.md is tracked in results).
+
+### C. Phase 7: Monitoring-lite
+
+Capture input/output tokens via existing response usage_metadata per LLM call in standard and agent modes, distinguishing missing vs zero metadata. Extend existing JSONL log with token counts, estimated cost, latency, abstention and guardrail flags. One small Streamlit Monitoring view over local JSONL: latency distribution/node latency if available, tokens, cost, block/abstention and guardrail rates. Verify official current Gemini pricing before estimates; distinguish paid-tier estimated cost from actual free-tier cost. Optional LangSmith environment-only tracing with sample data. No databases or new monitoring infrastructure. Tag `v7-monitoring`.
+
+### D. Phase 8: Paired statistics and ONE held-out evaluation
+
+Pre-declare three primary contrasts: new_vector vs baseline; hybrid_rerank vs new_vector; agentic_v2 vs new_vector. Primary retrieval metrics Hit@1 and reciprocal rank, RAGAS faithfulness/context recall only for configs with generation scores (hybrid_rerank retrieval-only, do not invent RAGAS results or add unnecessary API calls). Pair by question ID; metrics and valid n separately. Paired bootstrap 95% CI of mean differences, exact McNemar for binary outcomes, Wilcoxon signed-rank for continuous scores, Holm correction across applicable contrasts per metric family, mean paired difference and proportionate detectable-effect discussion. SciPy 1.17.1 already pinned in main requirements; verify installed. Dev 23 total/15 evidence-scored; test 12 total/about 8 evidence-scored. Use dev as exploratory; report held-out test separately and any pooled results explicitly exploratory due to dev-informed changes. Test split has not been run. Evaluate it once at the end for all final configs together, no winner selection or tuning and resume only missing/errored items with cached Gemini calls. Retrieval-only configs require no Gemini calls; generation and RAGAS restricted to baseline, new_vector, agentic_v2; check split-specific CLI/output paths first to preserve dev artifacts. Both flags false. Tag `v8-final-eval`.
+
+### E. Phase 9 and polish
+
+Minimal FastAPI endpoints /health and /query reusing existing pipeline/schemas, ask before dependency addition; no auth/database for portfolio demo. CPU-only Dockerfile, pinned deps, consider model prefetch. Streamlit deployed to Hugging Face Spaces Docker SDK (port 7860), API key through secret, sample PDFs only for public demo, per-session limit and warning on private documents. Consider standard hybrid_rerank default with Agentic mode toggle for latency; not an evaluation superiority claim. No Vercel for heavy backend. Optional tiny GitHub Actions pytest workflow. Final README architecture/results with n and honest limitations, DESIGN_NOTES.md for interviews, short demo and resume bullets. Merge into main only after final verification and owner approval.
+
+**Out of scope:** benchmark expansion, retriever/agent tuning, new clarification route, judge model experiments, new guardrail libraries, PII detection, LLM hallucination checker, advanced statistics, Prometheus/Grafana/OpenTelemetry, Kubernetes/AWS/GCP, multi-service Docker deployment, unnecessary refactoring.
+
+### PowerShell reference
+
+```powershell
+git branch --show-current
+git status
+git --no-pager log --oneline -5
+
+# Tests in testenv
+python -m pytest -q
+
+# Regenerate saved dev report without extra Gemini calls
+$env:GUARDRAILS_ENABLED="false"
+$env:QUERY_LOG_ENABLED="false"
+python -m evaluation.run_eval report
+
+# Re-enable before local app smoke testing
+$env:GUARDRAILS_ENABLED="true"
+$env:QUERY_LOG_ENABLED="true"
+streamlit run app.py
+```
+
+Use evalenv only for RAGAS and preserve completed dev scores. Do not run the held-out split yet. Commit small reviewed steps with explicit files, not blind git add ., push only the upgrade branch and milestone tags. Update this handover at verified checkpoints.
