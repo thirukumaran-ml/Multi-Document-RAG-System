@@ -137,6 +137,17 @@ def run_evaluation(config: str, split: str, top_k: int, limit: int | None = None
         items = items[:limit]
 
     s = get_settings()
+    if split == "test":
+        if s.guardrails_enabled or s.query_log_enabled:
+            raise ValueError("Disable guardrails and query logging for held-out evaluation.")
+        if limit is not None or top_k != 5 or s.top_k != 5:
+            raise ValueError("Use the complete test split and fixed top_k=5.")
+        if (config, retrieval_only) not in {("baseline", False), ("new_vector", False), ("agentic_v2", False), ("hybrid_rerank", True)}:
+            raise ValueError("Unsupported held-out configuration.")
+        if Path(s.vectorstore_dir).resolve() != Path("vectorstore/heldout_v8").resolve():
+            raise ValueError("Set VECTORSTORE_DIR=vectorstore/heldout_v8 for the frozen test corpus.")
+        if (s.retrieval_pool_size, s.rrf_k, s.agent_retrieval_mode, s.agent_max_attempts) != (20, 60, "hybrid_rerank", 2):
+            raise ValueError("Held-out retrieval/agent settings do not match the pre-declared values.")
     pool_size, rrf_k, reranker_model = s.retrieval_pool_size, s.rrf_k, s.reranker_model
     pdf_paths = [c.path for c in corpus]
     filenames = [c.filename for c in corpus]
@@ -169,13 +180,16 @@ def run_evaluation(config: str, split: str, top_k: int, limit: int | None = None
             agent_version = "v2" if config == "agentic_v2" else "v1"
             agent_graph = build_agent_graph(llm=pipe.llm, retrieve_fn=retrieve_fn, settings=s, agent_version=agent_version)
 
-    cache_path = RESULTS_DIR / f"cache_{config}.json"
-    cache: dict[str, dict] = {} if retrieval_only else (json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {})
+    # Test caches are separate from legacy dev caches, including retrieval-only runs.
+    cache_suffix = ("_test_retrieval" if retrieval_only else "_test") if split == "test" else ""
+    cache_path = RESULTS_DIR / f"cache_{config}{cache_suffix}.json"
+    use_cache = not retrieval_only or split == "test"
+    cache: dict[str, dict] = json.loads(cache_path.read_text(encoding="utf-8")) if use_cache and cache_path.exists() else {}
 
     rows: list[dict] = []
     for item in items:
-        cached = None if retrieval_only else cache.get(item.id)
-        if cached and not cached.get("error"):
+        cached = cache.get(item.id) if use_cache else None
+        if cached and not cached.get("error") and (split != "test" or retrieval_only or str(cached.get("answer") or "").strip()):
             out = cached
         elif config in ("agentic", "agentic_v2"):
             try:
@@ -204,7 +218,7 @@ def run_evaluation(config: str, split: str, top_k: int, limit: int | None = None
             cache_path.write_text(json.dumps(cache, indent=2, ensure_ascii=False), encoding="utf-8")
         else:
             out = _eval_single(config, pipe, bm25_index, reranker, item.question, top_k, pool_size, rrf_k, retrieval_only)
-            if not retrieval_only:
+            if use_cache:
                 cache[item.id] = out
                 cache_path.write_text(json.dumps(cache, indent=2, ensure_ascii=False), encoding="utf-8")
 

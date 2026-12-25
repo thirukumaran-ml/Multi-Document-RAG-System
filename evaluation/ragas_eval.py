@@ -30,19 +30,29 @@ def estimate_llm_calls(num_samples: int, calls_per_sample: int = EST_CALLS_PER_S
     return max(0, num_samples) * calls_per_sample
 
 
-def build_samples(config: str, results_dir: Path = RESULTS_DIR, benchmark_path: Path = BENCHMARK_PATH) -> list[dict]:
-    """Build RAGAS-ready sample dicts for dev answerable items from saved CSV results."""
+def build_samples(config: str, results_dir: Path = RESULTS_DIR, benchmark_path: Path = BENCHMARK_PATH, split: str = "dev") -> list[dict]:
+    """Build RAGAS-ready samples from the requested split of saved answers."""
+    if split not in ("dev", "test"):
+        raise ValueError("split must be dev or test")
     bench = json.loads(benchmark_path.read_text(encoding="utf-8"))
     bench_map = {
         i["id"]: i
         for i in bench.get("items", [])
-        if i.get("split") == "dev" and i.get("category") in ANSWERABLE_CATEGORIES
+        if i.get("split") == split and i.get("category") in ANSWERABLE_CATEGORIES
     }
-    csv_path = results_dir / f"{config}_dev.csv"
+    csv_path = results_dir / f"{config}_{split}.csv"
     if not csv_path.exists():
-        raise FileNotFoundError(f"Saved dev results not found: '{csv_path}'.")
+        raise FileNotFoundError(f"Saved {split} results not found: '{csv_path}'.")
 
     df = pd.read_csv(csv_path)
+    if split == "test":
+        expected = {str(i["id"]) for i in bench.get("items", []) if i.get("split") == split}
+        if df["id"].isna().any() or df["id"].duplicated().any() or set(df["id"].astype(str)) != expected:
+            raise ValueError(f"{csv_path}: missing, duplicate or unexpected IDs")
+        if not df["split"].eq(split).all() or df["error"].fillna("").ne("").any():
+            raise ValueError(f"{csv_path}: incorrect split or failed generation; resume generation first")
+        if df.loc[df["id"].astype(str).isin(bench_map), "answer"].fillna("").str.strip().eq("").any():
+            raise ValueError(f"{csv_path}: missing answerable response")
     samples: list[dict] = []
     for _, row in df.iterrows():
         qid = str(row["id"])
@@ -69,8 +79,8 @@ def build_samples(config: str, results_dir: Path = RESULTS_DIR, benchmark_path: 
     return samples
 
 
-def load_completed_ids(csv_path: Path) -> set[str]:
-    """Return question IDs that have no error and at least one score."""
+def load_completed_ids(csv_path: Path, require_all: bool = False) -> set[str]:
+    """Return completed IDs; held-out rows require all four valid scores."""
     if not csv_path.exists():
         return set()
     df = pd.read_csv(csv_path)
@@ -80,8 +90,13 @@ def load_completed_ids(csv_path: Path) -> set[str]:
     if "error" in df.columns:
         ok = ok[ok["error"].isna() | (ok["error"] == "")]
     cols = [c for c in METRIC_COLS if c in ok.columns]
-    if cols:
-        ok = ok[ok[cols].notna().any(axis=1)]  # an all-blank row is not completed
+    if require_all:
+        if len(cols) != len(METRIC_COLS):
+            return set()
+        values = ok[cols].apply(pd.to_numeric, errors="coerce")
+        ok = ok[(values.ge(0) & values.le(1)).all(axis=1)]
+    elif cols:
+        ok = ok[ok[cols].notna().any(axis=1)]  # legacy dev behavior
     return {str(qid) for qid in ok["id"].dropna()}
 
 
@@ -203,8 +218,15 @@ def _score_batch_with_ragas(batch: list[dict], judge_model: str, api_key: str, e
     return rows, quota_hit
 
 
-def run_ragas_eval(configs: list[str], batch_size: int = 5, noise_check: bool = False) -> None:
+def run_ragas_eval(configs: list[str], batch_size: int = 5, noise_check: bool = False, split: str = "dev") -> None:
     """Run resumable RAGAS evaluation across the specified configs."""
+    if split not in ("dev", "test"):
+        raise ValueError("split must be dev or test")
+    if split == "test" and (noise_check or not set(configs).issubset(DEFAULT_CONFIGS)):
+        raise ValueError("Held-out RAGAS supports only pre-declared configs and no noise check.")
+    if split == "test" and any(os.getenv(k, "").lower() != "false" for k in ("GUARDRAILS_ENABLED", "QUERY_LOG_ENABLED")):
+        raise ValueError("Set GUARDRAILS_ENABLED and QUERY_LOG_ENABLED to false.")
+    suffix = "_test" if split == "test" else ""
     from dotenv import load_dotenv
 
     load_dotenv()
@@ -217,15 +239,16 @@ def run_ragas_eval(configs: list[str], batch_size: int = 5, noise_check: bool = 
     pending_by_cfg: dict[str, list[dict]] = {}
     total_pending = 0
     for cfg in configs:
-        all_samples = build_samples(cfg)
-        done = load_completed_ids(RESULTS_DIR / f"ragas_{cfg}.csv")
+        all_samples = build_samples(cfg, split=split) if split == "test" else build_samples(cfg)
+        out_csv = RESULTS_DIR / f"ragas_{cfg}{suffix}.csv"
+        done = load_completed_ids(out_csv, require_all=True) if split == "test" else load_completed_ids(out_csv)
         pending = filter_pending_samples(all_samples, done)
         pending_by_cfg[cfg] = pending
         total_pending += len(pending)
 
     print(f"Judge: {judge_model} | Pending samples: {total_pending} | Est. LLM calls: ~{estimate_llm_calls(total_pending)}")
     for cfg, pending in pending_by_cfg.items():
-        out_csv = RESULTS_DIR / f"ragas_{cfg}.csv"
+        out_csv = RESULTS_DIR / f"ragas_{cfg}{suffix}.csv"
         for i in range(0, len(pending), batch_size):
             batch = pending[i : i + batch_size]
             rows, quota_hit = _score_batch_with_ragas(batch, judge_model, api_key, emb_model)
@@ -254,8 +277,9 @@ def main() -> None:
     p_run.add_argument("--configs", nargs="+", default=list(DEFAULT_CONFIGS))
     p_run.add_argument("--batch-size", type=int, default=5)
     p_run.add_argument("--noise-check", action="store_true")
+    p_run.add_argument("--split", choices=["dev", "test"], default="dev")
     args = parser.parse_args()
-    run_ragas_eval(args.configs, args.batch_size, args.noise_check)
+    run_ragas_eval(args.configs, args.batch_size, args.noise_check, split=args.split)
 
 
 if __name__ == "__main__":
