@@ -1,4 +1,5 @@
-"""Offline paired evaluation of saved DEV scores; never invokes a model."""
+"""Offline paired evaluation of saved dev or test scores; never invokes a model."""
+import argparse
 from pathlib import Path
 import json
 
@@ -40,29 +41,32 @@ def clean_scores(df, metrics, path):
     return scores
 
 
-def load_dev():
+def load_split(split="dev"):
+    if split not in ("dev", "test"):
+        raise ValueError("split must be dev or test")
     items = json.loads(BENCHMARK.read_text(encoding="utf-8"))["items"]
-    dev = [item for item in items if item["split"] == "dev"]
-    ids = {item["id"] for item in dev}
-    if len(ids) != 23 or len(dev) != len(ids):
-        raise ValueError(f"Expected frozen dev split of 23 unique IDs, got {len(ids)}")
-    categories = {item["id"]: item["category"] for item in dev}
-    evidence = {item["id"] for item in dev
+    selected = [item for item in items if item["split"] == split]
+    ids = {item["id"] for item in selected}
+    expected = 23 if split == "dev" else 12
+    if len(ids) != expected or len(selected) != len(ids):
+        raise ValueError(f"Expected frozen {split} split of {expected} unique IDs, got {len(ids)}")
+    categories = {item["id"]: item["category"] for item in selected}
+    evidence = {item["id"] for item in selected
                 if item["category"] != "unanswerable" and item["gold_evidence"]}
-    answerable = {item["id"] for item in dev if item["category"] in ("single_doc", "multi_doc")}
+    answerable = {item["id"] for item in selected if item["category"] in ("single_doc", "multi_doc")}
     ret, ragas = {}, {}
     gen_errors = {}
     for config in ("baseline", "new_vector", "hybrid_rerank", "agentic_v2"):
         suffix = "_retrieval" if config == "hybrid_rerank" else ""
-        path = RESULTS / f"{config}_dev{suffix}.csv"
+        path = RESULTS / f"{config}_{split}{suffix}.csv"
         meta = json.loads(path.with_name(path.stem + "_meta.json").read_text(encoding="utf-8"))
         if (meta.get("config"), meta.get("split"), meta.get("top_k"), meta.get("retrieval_only", False)) != (
-            config, "dev", 5, bool(suffix)
+            config, split, 5, bool(suffix)
         ):
             raise ValueError(f"{path}: inconsistent evaluation metadata")
         df = read_csv(path, ("id", "category", "split", "error", *RETRIEVAL))
-        if set(df.index) != ids or not df["split"].eq("dev").all():
-            raise ValueError(f"{path}: does not match frozen dev IDs")
+        if set(df.index) != ids or not df["split"].eq(split).all():
+            raise ValueError(f"{path}: does not match frozen {split} IDs")
         if not df["category"].eq(df.index.map(categories)).all():
             raise ValueError(f"{path}: category mismatch")
         gen_errors[config] = set(df.index[df["error"].astype(str).str.strip().ne("")])
@@ -70,10 +74,11 @@ def load_dev():
         print(f"{path.name}: rows={len(df)}, evidence={len(evidence)}, errors={len(gen_errors[config])}")
     judges = set()
     for config in ("baseline", "new_vector", "agentic_v2"):
-        path = RESULTS / f"ragas_{config}.csv"
+        ragas_suffix = "_test" if split == "test" else ""
+        path = RESULTS / f"ragas_{config}{ragas_suffix}.csv"
         df = read_csv(path, ("id", "config", "error", "judge_model", "ragas_version", *RAGAS))
         if not df["config"].eq(config).all() or not set(df.index).issubset(answerable):
-            raise ValueError(f"{path}: wrong config or non-answerable/non-dev IDs")
+            raise ValueError(f"{path}: wrong config or non-answerable/non-{split} IDs")
         judges.update(zip(df["judge_model"], df["ragas_version"]))
         ragas[config] = clean_scores(df, RAGAS, path).reindex(sorted(answerable))
         ragas[config].loc[ragas[config].index.isin(gen_errors[config]), :] = np.nan
@@ -147,16 +152,19 @@ def analyze(ret, ragas):
 
 
 def main():
-    ret, ragas = load_dev()
+    parser = argparse.ArgumentParser(description="Offline paired statistics for one split")
+    parser.add_argument("--split", choices=["dev", "test"], default="dev")
+    split = parser.parse_args().split
+    ret, ragas = load_split(split)
     df = analyze(ret, ragas)
-    path = RESULTS / "paired_stats_dev.csv"
+    path = RESULTS / f"paired_stats_{split}.csv"
     df.to_csv(path, index=False)
-    print("\nDEV ONLY — exploratory; no winner claims. Delta = A - B.")
+    print("\nDEV ONLY — exploratory; no winner claims. Delta = A - B." if split == "dev" else "\nHELD-OUT TEST ONLY — fixed contrasts; no tuning. Delta = A - B.")
     print("Paired percentile 95% CI, 10,000 resamples, seed 42. CIs are not multiplicity-adjusted.")
     print("Holm correction separately within each metric across pre-declared applicable contrasts.")
     print("Retrieval uses saved full-run new_vector as common comparator; hybrid_rerank is retrieval-only.")
     print("RAGAS includes scored flagged refusals; failed rows are excluded pairwise.")
-    print(df[["metric", "config_a", "config_b", "n_expected", "n", "delta", "ci_low",
+    print(df[["metric", "config_a", "config_b", "n_expected", "n", "mean_a", "mean_b", "delta", "ci_low",
               "ci_high", "wins", "losses", "ties", "p_raw", "p_holm", "min_possible_p"]]
           .to_string(index=False, float_format=lambda x: f"{x:.4f}"))
     print("\nSmall n, ties, shared documents and judge noise limit inference. A nonsignificant")
