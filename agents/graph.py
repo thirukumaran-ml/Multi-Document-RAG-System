@@ -363,6 +363,7 @@ def run_agent(
     thread_id: str,
     graph,
     settings: Settings | None = None,
+    embed_fn=None,
 ) -> AnswerResponse:
     """Invoke the compiled LangGraph agent for a single user turn and return AnswerResponse."""
     s = settings or get_settings()
@@ -392,7 +393,7 @@ def run_agent(
 
     guardrails: dict = {"chunk_flags": list(final_state.get("guard_flags", []))}
     if sources and not abstained:
-        guardrails.update(run_output_checks(answer, sources, s, check_citations=True))
+        guardrails.update(run_output_checks(answer, sources, s, check_citations=True, embed_fn=embed_fn))
 
     latency_ms = round((time.perf_counter() - t0) * 1000, 2)
     response = AnswerResponse(

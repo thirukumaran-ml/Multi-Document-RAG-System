@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import html
 import inspect
+from functools import lru_cache
 
 import streamlit as st
 
@@ -146,17 +147,25 @@ def avatar(name: str) -> dict:
     return {"avatar": f":material/{name}:"} if SUPPORTS_ICONS else {}
 
 
-def fit(fn) -> dict:
-    """Full-width keyword arguments for a Streamlit element, across API versions."""
+@lru_cache(maxsize=32)
+def _fit_args(fn) -> tuple[tuple[str, object], ...]:
     try:
         params = inspect.signature(fn).parameters
     except (TypeError, ValueError):
-        return {}
+        return ()
     if _V >= (1, 50) and "width" in params:
-        return {"width": "stretch"}
+        return (("width", "stretch"),)
     if "use_container_width" in params:
-        return {"use_container_width": True}
-    return {}
+        return (("use_container_width", True),)
+    return ()
+
+
+def fit(fn) -> dict:
+    """Full-width keyword arguments for a Streamlit element, across API versions."""
+    try:
+        return dict(_fit_args(fn))
+    except TypeError:
+        return {}
 
 
 def card():

@@ -302,9 +302,11 @@ with st.sidebar:
         ):
 
             try:
+                reranker = get_cached_reranker() if settings.retrieval_mode == "hybrid_rerank" else None
                 rag = RAGPipeline(
                     embedding_model=get_cached_embedding_model(),
                     settings=settings,
+                    reranker=reranker,
                 )
 
                 rag.process_pdfs(
@@ -313,6 +315,7 @@ with st.sidebar:
                 )
 
                 st.session_state.rag = rag
+                st.session_state.doc_names = sorted({c.filename for c in (rag.chunks or [])})
                 st.session_state.pop("agent_graph", None)
 
                 st.session_state.messages = []
@@ -345,14 +348,17 @@ with st.sidebar:
         ):
 
             try:
+                reranker = get_cached_reranker() if settings.retrieval_mode == "hybrid_rerank" else None
                 rag = RAGPipeline(
                     embedding_model=get_cached_embedding_model(),
                     settings=settings,
+                    reranker=reranker,
                 )
 
                 rag.load_vectorstore()
 
                 st.session_state.rag = rag
+                st.session_state.doc_names = sorted({c.filename for c in (rag.chunks or [])})
                 st.session_state.pop("agent_graph", None)
 
                 st.success(
@@ -360,7 +366,7 @@ with st.sidebar:
                 )
             except VectorStoreNotFoundError as exc:
                 st.warning(str(exc))
-            except Exception as exc:
+            except Exception:
                 logger.exception("Unexpected error loading saved vector store.")
                 st.error("Unable to load the saved vector database. Please re-upload and process your PDFs.")
     else:
@@ -393,7 +399,9 @@ with st.sidebar:
     rag_ready = "rag" in st.session_state
     if rag_ready:
         chunks = st.session_state.rag.chunks or []
-        doc_names = sorted({c.filename for c in chunks})
+        doc_names = st.session_state.get("doc_names")
+        if doc_names is None:
+            doc_names = sorted({c.filename for c in chunks})
         m1, m2 = st.columns(2)
         m1.metric("Documents", len(doc_names))
         m2.metric("Chunks", len(chunks))
@@ -505,6 +513,9 @@ if rag_ready:
                             question=question,
                             thread_id=st.session_state.thread_id,
                             graph=graph,
+                            embed_fn=lambda texts: st.session_state.rag.embedding_model.encode(
+                                list(texts), convert_to_numpy=True, show_progress_bar=False
+                            ),
                         )
                         trace = result.trace
                         attempts = result.attempts

@@ -118,9 +118,20 @@ def summarize(df):
     }
 
 
+@st.cache_data
+def _load_normalised_log(path_str: str, mtime_ns: int, size: int) -> tuple[pd.DataFrame, int]:
+    """Read and normalise JSONL query records, cached by file mtime and size."""
+    records, skipped = read_records(path_str)
+    if not records:
+        return pd.DataFrame(), skipped
+    return normalise(records), skipped
+
+
 def render_dashboard():
     try:
-        records, skipped = read_records(DEFAULT_PATH)
+        log_path = Path(DEFAULT_PATH)
+        stat = log_path.stat()
+        df, skipped = _load_normalised_log(str(log_path), stat.st_mtime_ns, stat.st_size)
     except FileNotFoundError:
         st.info("No query log yet. Enable QUERY_LOG_ENABLED and run a sample query in the main app.")
         return
@@ -129,16 +140,14 @@ def render_dashboard():
         return
     if skipped:
         st.warning(f"Skipped {skipped} malformed JSONL records.")
-    if not records:
+    if df.empty:
         st.info("No valid query records yet.")
         return
 
-    df = normalise(records)
     select_col, _ = st.columns([1, 3])
     with select_col:
         mode = st.selectbox("Pipeline", ["All", *sorted(df["mode"].unique())])
-    if mode != "All":
-        df = df[df["mode"].eq(mode)].copy()
+    df = df[df["mode"].eq(mode)].copy() if mode != "All" else df.copy()
 
     with st.expander("Reference cost assumptions"):
         st.markdown(

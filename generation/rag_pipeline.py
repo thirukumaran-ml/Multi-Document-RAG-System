@@ -124,6 +124,8 @@ class RAGPipeline:
         self.index = None
         self.chunks: list[Chunk] | None = None
         self.bm25_index: BM25Index | None = None
+        self._retrieval_strategy = None
+        self._strategy_key = None
 
     # ==========================================
     # PROCESS MULTIPLE PDFS
@@ -155,11 +157,13 @@ class RAGPipeline:
         self.chunks = all_chunks
         embeddings = self.embedding_model.encode([c.text for c in self.chunks])
         self.index = self.vector_store.create_faiss_index(embeddings)
-        self.bm25_index = (
-            build_bm25_index(self.chunks)
-            if self.settings.retrieval_mode in ("bm25", "hybrid", "hybrid_rerank")
-            else None
+        needs_bm25 = (
+            self.settings.retrieval_mode in ("bm25", "hybrid", "hybrid_rerank")
+            or self.settings.agent_retrieval_mode in ("bm25", "hybrid", "hybrid_rerank")
         )
+        self.bm25_index = build_bm25_index(self.chunks) if needs_bm25 else None
+        self._retrieval_strategy = None
+        self._strategy_key = None
 
         os.makedirs(self.settings.vectorstore_dir, exist_ok=True)
         self.vector_store.save_faiss_index(self.index, self.settings.faiss_index_path)
@@ -174,11 +178,13 @@ class RAGPipeline:
         """Load persisted FAISS index and JSON chunk metadata from disk."""
         self.index = self.vector_store.load_faiss_index(self.settings.faiss_index_path)
         self.chunks = self.vector_store.load_chunks(self.settings.chunks_path)
-        self.bm25_index = (
-            build_bm25_index(self.chunks)
-            if self.settings.retrieval_mode in ("bm25", "hybrid", "hybrid_rerank")
-            else None
+        needs_bm25 = (
+            self.settings.retrieval_mode in ("bm25", "hybrid", "hybrid_rerank")
+            or self.settings.agent_retrieval_mode in ("bm25", "hybrid", "hybrid_rerank")
         )
+        self.bm25_index = build_bm25_index(self.chunks) if needs_bm25 else None
+        self._retrieval_strategy = None
+        self._strategy_key = None
         logger.info("Loaded vector store with %d chunk(s).", len(self.chunks))
 
     # ==========================================
@@ -251,16 +257,26 @@ class RAGPipeline:
                 top_k=k,
             )
         else:
-            strategy = build_retrieval_strategy(
-                mode=self.settings.retrieval_mode,
-                embedding_model=self.embedding_model,
-                index=self.index,
-                chunks=self.chunks,
-                settings=self.settings,
-                bm25_index=self.bm25_index,
-                reranker=self.reranker,
+            strategy_key = (
+                self.settings.retrieval_mode,
+                id(self.index),
+                id(self.chunks),
+                len(self.chunks),
+                id(self.bm25_index),
+                id(self.reranker),
             )
-            retrieved_chunks = strategy(request.question, k)
+            if self._retrieval_strategy is None or self._strategy_key != strategy_key:
+                self._retrieval_strategy = build_retrieval_strategy(
+                    mode=self.settings.retrieval_mode,
+                    embedding_model=self.embedding_model,
+                    index=self.index,
+                    chunks=self.chunks,
+                    settings=self.settings,
+                    bm25_index=self.bm25_index,
+                    reranker=self.reranker,
+                )
+                self._strategy_key = strategy_key
+            retrieved_chunks = self._retrieval_strategy(request.question, k)
 
         retrieved_chunks, chunk_flags = screen_chunks(retrieved_chunks, self.settings)
         if not retrieved_chunks:
