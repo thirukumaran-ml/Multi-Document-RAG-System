@@ -1,0 +1,105 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Length 1151 >>
+stream
+BT
+/F2 14 Tf
+54 740 Td
+(Model Evaluation and Performance Metrics \\(Portfolio Demo Document\\)) Tj
+/F1 10.5 Tf
+0 -24 Td
+(Demonstration Material - Prepared for Agentic RAG Portfolio Showcase) Tj
+0 -15 Td
+0 -10 Td
+(1. Classification and Ranking Metrics) Tj
+0 -15 Td
+(Precision measures the fraction of predicted positives that are truly positive, while) Tj
+0 -15 Td
+(recall measures the fraction of actual positives successfully retrieved. The F1 score is) Tj
+0 -15 Td
+(the harmonic mean of precision and recall. AUROC summarizes ranking discrimination across) Tj
+0 -15 Td
+(all decision thresholds, where 0.5 indicates random guessing and 1.0 indicates perfect) Tj
+0 -15 Td
+(separation.) Tj
+0 -15 Td
+0 -10 Td
+(2. Evaluating RAG Pipelines) Tj
+0 -15 Td
+(RAG systems are evaluated across both retrieval and generation stages. Context precision) Tj
+0 -15 Td
+(and context recall measure whether relevant passages are retrieved and ranked highly.) Tj
+0 -15 Td
+(Faithfulness checks whether generated claims are grounded in the retrieved context, and) Tj
+0 -15 Td
+(answer relevancy measures how directly the response addresses the user question.) Tj
+0 -15 Td
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 881 >>
+stream
+BT
+/F2 14 Tf
+54 740 Td
+(Model Evaluation - Guardrails and Statistical Comparison) Tj
+/F1 10.5 Tf
+0 -24 Td
+(Demonstration Material - Page 2) Tj
+0 -15 Td
+0 -10 Td
+(3. Guardrails and Groundedness Checks) Tj
+0 -15 Td
+(Production RAG applications pair retrieval with input screening for prompt-injection) Tj
+0 -15 Td
+(patterns and output checks for citation validity and embedding-based support scores.) Tj
+0 -15 Td
+(When evidence is insufficient or unsafe, abstention prevents unsupported claims.) Tj
+0 -15 Td
+0 -10 Td
+(4. Statistical Significance in Paired Benchmarks) Tj
+0 -15 Td
+(When comparing two pipelines on the same benchmark questions, paired statistical tests) Tj
+0 -15 Td
+(such as McNemar test for binary outcomes or paired bootstrap confidence intervals help) Tj
+0 -15 Td
+(distinguish genuine improvements from random variation across small evaluation sets.) Tj
+0 -15 Td
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000191 00000 n 
+0000000266 00000 n 
+0000001469 00000 n 
+0000001605 00000 n 
+0000002537 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+2673
+%%EOF

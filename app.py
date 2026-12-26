@@ -1,17 +1,21 @@
-import streamlit as st
-import tempfile
 import os
+import tempfile
 import uuid
+from pathlib import Path
+
+import streamlit as st
 
 # Propagate Streamlit Secrets into environment variables before loading settings
 try:
-    if "GOOGLE_API_KEY" in st.secrets and not os.getenv("GOOGLE_API_KEY"):
-        os.environ["GOOGLE_API_KEY"] = st.secrets["GOOGLE_API_KEY"]
+    for _secret_key in ("GOOGLE_API_KEY", "PUBLIC_DEMO_MODE", "LLM_MODEL"):
+        if _secret_key in st.secrets and not os.getenv(_secret_key):
+            os.environ[_secret_key] = str(st.secrets[_secret_key])
 except Exception:
     pass
 
 import pandas as pd
 from pydantic import ValidationError
+from pypdf import PdfReader
 
 from core.config import get_settings
 from core.exceptions import (
@@ -46,6 +50,11 @@ settings = get_settings()
 
 STANDARD = "Standard RAG"
 AGENTIC = "Agentic RAG"
+DEMO_DOCS_DIR = Path(__file__).resolve().parent / "demo_docs"
+MAX_DEMO_FILES = 3
+MAX_DEMO_FILE_BYTES = 5 * 1024 * 1024
+MAX_DEMO_TOTAL_PAGES = 50
+MAX_DEMO_QUERIES = 10
 RETRIEVAL_LABELS = {
     "vector": "Vector (FAISS)",
     "bm25": "BM25",
@@ -208,23 +217,86 @@ def get_cached_reranker():
 
 def _get_or_build_agent_graph(rag: RAGPipeline):
     if "agent_graph" not in st.session_state:
-        mode = settings.agent_retrieval_mode
+        rag_settings = rag.settings
+        mode = rag_settings.agent_retrieval_mode
         reranker = get_cached_reranker() if mode == "hybrid_rerank" else None
         retrieve_fn = build_retrieval_strategy(
             mode=mode,
             embedding_model=rag.embedding_model,
             index=rag.index,
             chunks=rag.chunks,
-            settings=settings,
+            settings=rag_settings,
             bm25_index=rag.bm25_index,
             reranker=reranker,
         )
         st.session_state.agent_graph = build_agent_graph(
             llm=rag.llm,
             retrieve_fn=retrieve_fn,
-            settings=settings,
+            settings=rag_settings,
         )
     return st.session_state.agent_graph
+
+
+def _node_ms(trace) -> dict:
+    out: dict = {}
+    for step in trace or []:
+        node = step.get("node", "?")
+        out[node] = round(out.get(node, 0) + float(step.get("elapsed_ms", 0) or 0), 2)
+    return out
+
+
+def _record_session_metric(result, mode: str, llm_model: str | None) -> None:
+    """Store metadata-only metrics in session_state for public-demo monitoring."""
+    g = getattr(result, "guardrails", None) or {}
+    st.session_state.session_query_records.append(
+        {
+            "mode": mode,
+            "llm_model": llm_model,
+            "blocked": bool(g.get("blocked", False)),
+            "abstained": getattr(result, "abstained", None),
+            "latency_ms": getattr(result, "latency_ms", None),
+            "latency_by_node_ms": _node_ms(getattr(result, "trace", None)),
+            "llm_calls": getattr(result, "llm_calls", None),
+            "llm_attempts": getattr(result, "llm_attempts", None),
+            "input_tokens": getattr(result, "input_tokens", None),
+            "output_tokens": getattr(result, "output_tokens", None),
+            "token_usage_complete": getattr(result, "token_usage_complete", None),
+            "guardrails": g,
+        }
+    )
+
+
+def _ingest_pdfs(pdf_paths: list[str], filenames: list[str], active_settings) -> bool:
+    """Process PDFs into a session RAGPipeline and reset chat/agent state on success."""
+    try:
+        reranker = get_cached_reranker() if active_settings.retrieval_mode == "hybrid_rerank" else None
+        rag = RAGPipeline(
+            embedding_model=get_cached_embedding_model(),
+            settings=active_settings,
+            reranker=reranker,
+        )
+        rag.process_pdfs(pdf_paths, filenames=filenames)
+
+        if active_settings.public_demo_mode:
+            for artifact in (active_settings.faiss_index_path, active_settings.chunks_path):
+                if os.path.exists(artifact):
+                    try:
+                        os.remove(artifact)
+                    except OSError:
+                        pass
+
+        st.session_state.rag = rag
+        st.session_state.doc_names = sorted({c.filename for c in (rag.chunks or [])})
+        st.session_state.pop("agent_graph", None)
+        st.session_state.messages = []
+        st.session_state.thread_id = uuid.uuid4().hex
+        return True
+    except (PDFExtractionError, EmptyDocumentError) as exc:
+        st.error(str(exc))
+    except Exception:
+        logger.exception("Unexpected error processing PDFs.")
+        st.error("An unexpected error occurred while processing the PDFs. Please check the files and try again.")
+    return False
 
 
 # ==========================================
@@ -248,6 +320,23 @@ if "messages" not in st.session_state:
 if "thread_id" not in st.session_state:
     st.session_state.thread_id = uuid.uuid4().hex
 
+if settings.public_demo_mode:
+    if "demo_queries_used" not in st.session_state:
+        st.session_state.demo_queries_used = 0
+    if "session_query_records" not in st.session_state:
+        st.session_state.session_query_records = []
+    if "session_vectorstore_dir" not in st.session_state:
+        st.session_state.session_vectorstore_dir = tempfile.mkdtemp(prefix="rag_demo_")
+    active_settings = settings.model_copy(
+        update={
+            "guardrails_enabled": True,
+            "query_log_enabled": False,
+            "vectorstore_dir": st.session_state.session_vectorstore_dir,
+        }
+    )
+else:
+    active_settings = settings
+
 # ==========================================
 # SIDEBAR
 # ==========================================
@@ -259,12 +348,33 @@ with st.sidebar:
     # ---- Documents ----
     section_label("Documents")
 
+    sample_pdfs = sorted(DEMO_DOCS_DIR.glob("*.pdf")) if DEMO_DOCS_DIR.is_dir() else []
+    if sample_pdfs:
+        if st.button(
+            "Try Sample Documents",
+            **icon("auto_stories"),
+            **fit(st.button),
+        ):
+            with st.spinner("Processing sample documents..."):
+                if _ingest_pdfs(
+                    [str(p) for p in sample_pdfs],
+                    [p.name for p in sample_pdfs],
+                    active_settings,
+                ):
+                    st.success("Sample documents loaded.")
+
     uploaded_files = st.file_uploader(
         "Upload PDF files",
         type=["pdf"],
         accept_multiple_files=True,
         label_visibility="collapsed",
     )
+
+    if active_settings.public_demo_mode:
+        st.caption(
+            f"Demo limits: max {MAX_DEMO_FILES} PDFs, 5 MB each, {MAX_DEMO_TOTAL_PAGES} pages total, "
+            f"{MAX_DEMO_QUERIES} queries/session. Do not upload confidential documents."
+        )
 
     process_clicked = False
     if uploaded_files:
@@ -278,60 +388,49 @@ with st.sidebar:
         )
 
     if process_clicked:
+        limit_error = None
+        if active_settings.public_demo_mode:
+            if len(uploaded_files) > MAX_DEMO_FILES:
+                limit_error = f"Public demo allows at most {MAX_DEMO_FILES} PDF files at once."
+            else:
+                oversized = [f.name for f in uploaded_files if f.size > MAX_DEMO_FILE_BYTES]
+                if oversized:
+                    limit_error = (
+                        f"File size limit (5 MB) exceeded by: {', '.join(oversized)}."
+                    )
 
-        pdf_paths = []
-        filenames = []
+        if limit_error:
+            st.error(limit_error)
+        else:
+            pdf_paths = []
+            filenames = []
 
-        for uploaded_file in uploaded_files:
-
-            with tempfile.NamedTemporaryFile(
-                delete=False,
-                suffix=".pdf"
-            ) as tmp_file:
-
-                tmp_file.write(
-                    uploaded_file.read()
-                )
-
-                pdf_paths.append(
-                    tmp_file.name
-                )
-                filenames.append(
-                    uploaded_file.name
-                )
-
-        with st.spinner(
-            "Processing documents..."
-        ):
+            for uploaded_file in uploaded_files:
+                with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp_file:
+                    tmp_file.write(uploaded_file.read())
+                    pdf_paths.append(tmp_file.name)
+                    filenames.append(uploaded_file.name)
 
             try:
-                reranker = get_cached_reranker() if settings.retrieval_mode == "hybrid_rerank" else None
-                rag = RAGPipeline(
-                    embedding_model=get_cached_embedding_model(),
-                    settings=settings,
-                    reranker=reranker,
-                )
+                page_limit_exceeded = False
+                if active_settings.public_demo_mode:
+                    total_pages = 0
+                    for path in pdf_paths:
+                        try:
+                            total_pages += len(PdfReader(path).pages)
+                        except Exception:
+                            pass
+                    if total_pages > MAX_DEMO_TOTAL_PAGES:
+                        st.error(
+                            f"Uploaded PDFs contain {total_pages} pages, exceeding the "
+                            f"{MAX_DEMO_TOTAL_PAGES}-page public demo limit."
+                        )
+                        page_limit_exceeded = True
 
-                rag.process_pdfs(
-                    pdf_paths,
-                    filenames=filenames,
-                )
-
-                st.session_state.rag = rag
-                st.session_state.doc_names = sorted({c.filename for c in (rag.chunks or [])})
-                st.session_state.pop("agent_graph", None)
-
-                st.session_state.messages = []
-                st.session_state.thread_id = uuid.uuid4().hex
-
-                st.success(
-                    "Documents processed successfully."
-                )
-            except (PDFExtractionError, EmptyDocumentError) as exc:
-                st.error(str(exc))
-            except Exception:
-                logger.exception("Unexpected error processing PDFs.")
-                st.error("An unexpected error occurred while processing the PDFs. Please check the files and try again.")
+                if not page_limit_exceeded:
+                    with st.spinner("Processing documents..."):
+                        if _ingest_pdfs(pdf_paths, filenames, active_settings):
+                            st.success("Documents processed successfully.")
             finally:
                 for path in pdf_paths:
                     if os.path.exists(path):
@@ -340,40 +439,39 @@ with st.sidebar:
                         except OSError:
                             pass
 
-    if os.path.exists(
-        settings.faiss_index_path
-    ):
+    if not active_settings.public_demo_mode:
+        if os.path.exists(active_settings.faiss_index_path):
+            if st.button(
+                "Load saved vector database",
+                **icon("database"),
+                **fit(st.button),
+            ):
+                try:
+                    reranker = (
+                        get_cached_reranker()
+                        if active_settings.retrieval_mode == "hybrid_rerank"
+                        else None
+                    )
+                    rag = RAGPipeline(
+                        embedding_model=get_cached_embedding_model(),
+                        settings=active_settings,
+                        reranker=reranker,
+                    )
 
-        if st.button(
-            "Load saved vector database",
-            **icon("database"),
-            **fit(st.button),
-        ):
+                    rag.load_vectorstore()
 
-            try:
-                reranker = get_cached_reranker() if settings.retrieval_mode == "hybrid_rerank" else None
-                rag = RAGPipeline(
-                    embedding_model=get_cached_embedding_model(),
-                    settings=settings,
-                    reranker=reranker,
-                )
+                    st.session_state.rag = rag
+                    st.session_state.doc_names = sorted({c.filename for c in (rag.chunks or [])})
+                    st.session_state.pop("agent_graph", None)
 
-                rag.load_vectorstore()
-
-                st.session_state.rag = rag
-                st.session_state.doc_names = sorted({c.filename for c in (rag.chunks or [])})
-                st.session_state.pop("agent_graph", None)
-
-                st.success(
-                    "Vector database loaded."
-                )
-            except VectorStoreNotFoundError as exc:
-                st.warning(str(exc))
-            except Exception:
-                logger.exception("Unexpected error loading saved vector store.")
-                st.error("Unable to load the saved vector database. Please re-upload and process your PDFs.")
-    else:
-        st.caption("No saved vector database found.")
+                    st.success("Vector database loaded.")
+                except VectorStoreNotFoundError as exc:
+                    st.warning(str(exc))
+                except Exception:
+                    logger.exception("Unexpected error loading saved vector store.")
+                    st.error("Unable to load the saved vector database. Please re-upload and process your PDFs.")
+        else:
+            st.caption("No saved vector database found.")
 
     if st.button("Clear chat", **icon("delete"), **fit(st.button)):
 
@@ -416,8 +514,11 @@ with st.sidebar:
     else:
         kv_row("Vector database", "Not loaded")
     kv_row("Retrieval", _retrieval_label(active_retrieval))
-    kv_row("Embedding model", settings.embedding_model.split("/")[-1])
-    kv_row("Gemini model", getattr(settings, "llm_model", None) or "Gemini")
+    kv_row("Embedding model", active_settings.embedding_model.split("/")[-1])
+    kv_row("Gemini model", getattr(active_settings, "llm_model", None) or "Gemini")
+    if active_settings.public_demo_mode:
+        remaining_queries = max(0, MAX_DEMO_QUERIES - st.session_state.demo_queries_used)
+        kv_row("Demo queries left", f"{remaining_queries} / {MAX_DEMO_QUERIES}")
 
 # ==========================================
 # HEADER
@@ -465,14 +566,29 @@ if rag_ready:
                 )
 
     # User Input
-
-    question = st.chat_input(
-        "Ask a question about your documents..."
+    demo_limit_reached = (
+        active_settings.public_demo_mode
+        and st.session_state.demo_queries_used >= MAX_DEMO_QUERIES
     )
+    if demo_limit_reached:
+        st.warning(
+            f"Public demo query limit reached ({MAX_DEMO_QUERIES}/{MAX_DEMO_QUERIES} for this session)."
+        )
+        st.chat_input(
+            f"Session query limit reached ({MAX_DEMO_QUERIES}/{MAX_DEMO_QUERIES})",
+            disabled=True,
+        )
+        question = None
+    else:
+        question = st.chat_input(
+            "Ask a question about your documents..."
+        )
 
     if question:
 
         hint.empty()
+        if active_settings.public_demo_mode:
+            st.session_state.demo_queries_used += 1
 
         # Store User Message
 
@@ -517,6 +633,7 @@ if rag_ready:
                             question=question,
                             thread_id=st.session_state.thread_id,
                             graph=graph,
+                            settings=st.session_state.rag.settings,
                             embed_fn=lambda texts: st.session_state.rag.embedding_model.encode(
                                 list(texts), convert_to_numpy=True, show_progress_bar=False
                             ),
@@ -536,7 +653,13 @@ if rag_ready:
 
                     sources = result.sources
                     latency_ms = getattr(result, "latency_ms", None)
-                    guardrails = result.guardrails if settings.guardrails_enabled else None
+                    guardrails = result.guardrails if active_settings.guardrails_enabled else None
+                    if active_settings.public_demo_mode:
+                        _record_session_metric(
+                            result,
+                            mode="agentic" if agentic_mode else "standard",
+                            llm_model=getattr(active_settings, "llm_model", None),
+                        )
                 except ValidationError as exc:
                     answer = f"Invalid question: {exc.errors()[0]['msg']}"
                     sources = []

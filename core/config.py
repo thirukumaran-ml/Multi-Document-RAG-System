@@ -9,6 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     """Centralized configuration for the RAG application."""
+    public_demo_mode: bool = Field(default=False, alias="PUBLIC_DEMO_MODE")
     guardrails_enabled: bool = True
     query_log_enabled: bool = True
 

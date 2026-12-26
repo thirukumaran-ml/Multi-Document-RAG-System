@@ -3,12 +3,20 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 
 import altair as alt
 import pandas as pd
 import streamlit as st
 
+try:
+    if "PUBLIC_DEMO_MODE" in st.secrets and not os.getenv("PUBLIC_DEMO_MODE"):
+        os.environ["PUBLIC_DEMO_MODE"] = str(st.secrets["PUBLIC_DEMO_MODE"])
+except Exception:
+    pass
+
+from core.config import get_settings
 from core.query_log import DEFAULT_PATH
 from ui_theme import (
     NODE_BAR_COLOR,
@@ -139,22 +147,31 @@ def _load_normalised_log(path_str: str, mtime_ns: int, size: int) -> tuple[pd.Da
     return normalise(records), skipped
 
 
-def render_dashboard():
-    try:
-        log_path = Path(DEFAULT_PATH)
-        stat = log_path.stat()
-        df, skipped = _load_normalised_log(str(log_path), stat.st_mtime_ns, stat.st_size)
-    except FileNotFoundError:
-        st.info("No query log yet. Enable QUERY_LOG_ENABLED and run a sample query in the main app.")
-        return
-    except (OSError, UnicodeError):
-        st.warning("Could not read the local query log.")
-        return
-    if skipped:
-        st.warning(f"Skipped {skipped} malformed JSONL records.")
-    if df.empty:
-        st.info("No valid query records yet.")
-        return
+def render_dashboard(public_demo_mode: bool = False):
+    if public_demo_mode:
+        records = st.session_state.get("session_query_records", [])
+        if not records:
+            st.info(
+                "No queries recorded in this session yet. Ask a question on the Chat page to view live session metrics."
+            )
+            return
+        df = normalise(records)
+    else:
+        try:
+            log_path = Path(DEFAULT_PATH)
+            stat = log_path.stat()
+            df, skipped = _load_normalised_log(str(log_path), stat.st_mtime_ns, stat.st_size)
+        except FileNotFoundError:
+            st.info("No query log yet. Enable QUERY_LOG_ENABLED and run a sample query in the main app.")
+            return
+        except (OSError, UnicodeError):
+            st.warning("Could not read the local query log.")
+            return
+        if skipped:
+            st.warning(f"Skipped {skipped} malformed JSONL records.")
+        if df.empty:
+            st.info("No valid query records yet.")
+            return
 
     select_col, _ = st.columns([1, 3])
     with select_col:
@@ -295,21 +312,35 @@ def render_dashboard():
                    "llm_attempts", "input_tokens", "output_tokens", "complete", "cost"]
         st.dataframe(df[columns].tail(20).iloc[::-1], hide_index=True, **fit(st.dataframe))
 
-    st.caption("Sample/demo data only. Do not expose a monitoring page containing real user activity publicly.")
+    if public_demo_mode:
+        st.caption(
+            "Current-session observations only. No questions, answers, or document text are stored or shared across visitors."
+        )
+    else:
+        st.caption("Sample/demo data only. Do not expose a monitoring page containing real user activity publicly.")
 
 
 def main():
     st.set_page_config(page_title="Monitoring | Agentic RAG", page_icon=page_icon(), layout="wide")
     apply_theme(max_width=1400)
+    public_demo_mode = get_settings().public_demo_mode
     with st.sidebar:
         render_nav()
-    render_header(
-        "Monitoring & Observability",
-        "Read-only local query-log telemetry. No model or provider calls.",
-        [("Read-only", "muted"), ("Local log", "info")],
-        eyebrow="Agentic RAG",
-    )
-    render_dashboard()
+    if public_demo_mode:
+        render_header(
+            "Monitoring & Observability",
+            "Current-session observations only. No shared logs or provider calls.",
+            [("Session-only", "info"), ("No shared logs", "muted")],
+            eyebrow="Agentic RAG",
+        )
+    else:
+        render_header(
+            "Monitoring & Observability",
+            "Read-only local query-log telemetry. No model or provider calls.",
+            [("Read-only", "muted"), ("Local log", "info")],
+            eyebrow="Agentic RAG",
+        )
+    render_dashboard(public_demo_mode=public_demo_mode)
     render_footer()
 
 
