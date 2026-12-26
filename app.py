@@ -37,6 +37,7 @@ from ui_theme import (
     page_icon,
     render_footer,
     render_header,
+    render_nav,
     section_label,
 )
 
@@ -120,7 +121,7 @@ def _render_sources(message: dict) -> None:
                 left.markdown(f"**Source {i}**")
                 right.caption(_score_label(src["score"], src.get("score_type")))
                 st.text(f"{src['filename']}  |  page {src['page']}")
-                st.text(f"Chunk ID: {src['chunk_id']}")
+                st.caption(f"Chunk ID: {src['chunk_id']}")
                 st.text(src["preview"])
 
 
@@ -231,7 +232,7 @@ def _get_or_build_agent_graph(rag: RAGPipeline):
 # ==========================================
 
 st.set_page_config(
-    page_title="Document Intelligence | Agentic RAG",
+    page_title="Agentic RAG with Evaluation, Guardrails and Monitoring",
     page_icon=page_icon(),
     layout="wide"
 )
@@ -252,6 +253,8 @@ if "thread_id" not in st.session_state:
 # ==========================================
 
 with st.sidebar:
+
+    render_nav()
 
     # ---- Documents ----
     section_label("Documents")
@@ -426,12 +429,13 @@ else:
     ready_pill = ("No documents loaded", "warn")
 
 render_header(
-    "Agentic RAG",
-    "Ask questions across your PDFs and get grounded answers with page-level sources.",
+    "Agentic RAG with Evaluation, Guardrails and Monitoring",
+    "Grounded multi-document Q&A with hybrid retrieval, adaptive query rewriting, and citation-verified responses.",
     [
         (f"{pipeline}: {_retrieval_label(active_retrieval)}", "violet" if agentic_mode else "info"),
         ready_pill,
     ],
+    eyebrow="Document Intelligence",
 )
 
 # ==========================================

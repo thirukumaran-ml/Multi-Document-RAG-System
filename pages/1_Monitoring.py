@@ -10,7 +10,19 @@ import pandas as pd
 import streamlit as st
 
 from core.query_log import DEFAULT_PATH
-from ui_theme import CYAN, apply_theme, card, fit, mode_scale, page_icon, render_footer, render_header, token_scale
+from ui_theme import (
+    NODE_BAR_COLOR,
+    apply_theme,
+    card,
+    fit,
+    mode_scale,
+    page_icon,
+    render_footer,
+    render_header,
+    render_nav,
+    style_chart,
+    token_scale,
+)
 
 REFERENCE_MODEL = "gemini-2.5-flash"
 REFERENCE_URL = "https://developers.googleblog.com/en/gemini-2-5-thinking-model-updates/"
@@ -156,12 +168,16 @@ def render_dashboard():
             "Current rates for this exact model could not be verified. "
             "Adjust these assumptions if you have confirmed rates."
         )
-        c1, c2 = st.columns(2)
+        c1, c2, c3 = st.columns(3)
         input_rate = c1.number_input("USD per million input tokens", min_value=0.0, value=0.30, step=0.05)
         output_rate = c2.number_input("USD per million output tokens", min_value=0.0, value=2.50, step=0.05)
-        st.caption("Not an invoice: excludes unreported usage, hidden retries and any separate "
-                   "reasoning, cache or other charges not reflected in the recorded token counts. "
-                   "Actual free-tier charges may be zero.")
+        inr_rate = c3.number_input("Illustrative INR per USD", min_value=0.0, value=90.0, step=1.0)
+        st.caption(
+            f"Not an invoice: both USD and INR amounts are estimates using an illustrative, adjustable "
+            f"₹{inr_rate:.2f}/USD reference rate (not a verified live exchange rate). Excludes unreported "
+            "usage, hidden retries and any separate reasoning, cache or other charges not reflected in "
+            "the recorded token counts. Actual free-tier charges may be zero."
+        )
     df["cost"] = estimate_cost(df, input_rate, output_rate)
     s = summarize(df)
 
@@ -171,10 +187,16 @@ def render_dashboard():
     c2.metric("Input tokens", f'{s["Input tokens"]:,}' if s["Input tokens"] is not None else "N/A")
     c3.metric("Output tokens", f'{s["Output tokens"]:,}' if s["Output tokens"] is not None else "N/A")
     cost = s["Reference cost (USD)"]
-    c4.metric("Reference cost", f"${cost:.6f}" if cost is not None else "N/A")
+    c4.metric(
+        "Estimated API Cost",
+        f"${cost:.6f}" if cost is not None else "N/A",
+        delta=f"≈ ₹{cost * inr_rate:,.2f} INR" if cost is not None else None,
+        delta_color="off",
+    )
     st.caption(f'Token records: {s["Token records"]}/{len(df)}; complete: '
                f'{s["Complete token records"]}/{len(df)}; cost-eligible: {s["Cost records"]}/{len(df)}. '
-               "Token totals include observed partial counts; legacy missing counts are not zero.")
+               f"Token totals include observed partial counts; legacy missing counts are not zero. "
+               f"INR equivalent uses an illustrative ₹{inr_rate:.2f}/USD rate (estimate only, not actual billing).")
 
     st.subheader("Performance and safety")
     c1, c2, c3, c4 = st.columns(4)
@@ -198,17 +220,19 @@ def render_dashboard():
             st.subheader("Latency by request")
             if not normal.empty:
                 normal["Seconds"] = normal["latency_ms"] / 1000
-                chart = alt.Chart(
-                    normal[["query", "mode", "Seconds"]]
-                ).mark_circle(size=70, opacity=0.85).encode(
-                    x=alt.X("query:Q", title="Log sequence"),
-                    y=alt.Y("Seconds:Q", title="Latency (s)",
-                            scale=alt.Scale(zero=True)),
-                    color=alt.Color("mode:N", title="Pipeline", scale=mode_scale()),
-                    tooltip=[alt.Tooltip("query:Q", title="Log #"),
-                             alt.Tooltip("mode:N", title="Pipeline"),
-                             alt.Tooltip("Seconds:Q", title="Latency (s)", format=".2f")],
-                ).properties(height=300).configure_view(strokeWidth=0)
+                chart = style_chart(
+                    alt.Chart(
+                        normal[["query", "mode", "Seconds"]]
+                    ).mark_circle(size=75, opacity=0.88).encode(
+                        x=alt.X("query:Q", title="Log sequence"),
+                        y=alt.Y("Seconds:Q", title="Latency (s)",
+                                scale=alt.Scale(zero=True)),
+                        color=alt.Color("mode:N", title="Pipeline", scale=mode_scale()),
+                        tooltip=[alt.Tooltip("query:Q", title="Log #"),
+                                 alt.Tooltip("mode:N", title="Pipeline"),
+                                 alt.Tooltip("Seconds:Q", title="Latency (s)", format=".2f")],
+                    ).properties(height=300)
+                )
                 st.altair_chart(chart, **fit(st.altair_chart))
                 st.caption("Log order, excluding blocked requests; not a controlled latency benchmark.")
             else:
@@ -227,15 +251,17 @@ def render_dashboard():
                     var_name="Token type",
                     value_name="Tokens"
                 )
-                chart = alt.Chart(token_long).mark_bar().encode(
-                    x=alt.X("Tokens:Q", stack="zero",
-                            scale=alt.Scale(zero=True)),
-                    y=alt.Y("mode:N", title="Pipeline"),
-                    color=alt.Color("Token type:N", scale=token_scale()),
-                    tooltip=[alt.Tooltip("mode:N", title="Pipeline"),
-                             alt.Tooltip("Token type:N", title="Token type"),
-                             alt.Tooltip("Tokens:Q", title="Tokens", format=",")],
-                ).properties(height=300).configure_view(strokeWidth=0)
+                chart = style_chart(
+                    alt.Chart(token_long).mark_bar(cornerRadiusEnd=4).encode(
+                        x=alt.X("Tokens:Q", stack="zero",
+                                scale=alt.Scale(zero=True)),
+                        y=alt.Y("mode:N", title="Pipeline"),
+                        color=alt.Color("Token type:N", scale=token_scale()),
+                        tooltip=[alt.Tooltip("mode:N", title="Pipeline"),
+                                 alt.Tooltip("Token type:N", title="Token type"),
+                                 alt.Tooltip("Tokens:Q", title="Tokens", format=",")],
+                    ).properties(height=300)
+                )
                 st.altair_chart(chart, **fit(st.altair_chart))
                 st.caption(f"Observed sums, not normalized per request (n={len(known)}).")
             else:
@@ -247,16 +273,18 @@ def render_dashboard():
         with card():
             st.subheader("Agent node latency")
             node_summary = pd.DataFrame(node_rows).groupby("Node")["Seconds"].agg(["mean", "count"])
-            chart = alt.Chart(
-                node_summary.reset_index()
-            ).mark_bar(color=CYAN).encode(
-                x=alt.X("mean:Q", title="Mean seconds",
-                        scale=alt.Scale(zero=True)),
-                y=alt.Y("Node:N", sort="-x"),
-                tooltip=[alt.Tooltip("Node:N", title="Node"),
-                         alt.Tooltip("mean:Q", title="Mean seconds", format=".2f"),
-                         alt.Tooltip("count:Q", title="Queries with node")],
-            ).configure_view(strokeWidth=0)
+            chart = style_chart(
+                alt.Chart(
+                    node_summary.reset_index()
+                ).mark_bar(color=NODE_BAR_COLOR, cornerRadiusEnd=4).encode(
+                    x=alt.X("mean:Q", title="Mean seconds",
+                            scale=alt.Scale(zero=True)),
+                    y=alt.Y("Node:N", sort="-x", title=None, axis=alt.Axis(labelLimit=300)),
+                    tooltip=[alt.Tooltip("Node:N", title="Node"),
+                             alt.Tooltip("mean:Q", title="Mean seconds", format=".2f"),
+                             alt.Tooltip("count:Q", title="Queries with node")],
+                )
+            )
             st.altair_chart(chart, **fit(st.altair_chart))
             st.dataframe(node_summary.rename(columns={"mean": "Mean seconds", "count": "Queries with node"}),
                          **fit(st.dataframe))
@@ -271,12 +299,15 @@ def render_dashboard():
 
 
 def main():
-    st.set_page_config(page_title="Document Intelligence | Monitoring", page_icon=page_icon(), layout="wide")
+    st.set_page_config(page_title="Monitoring | Agentic RAG", page_icon=page_icon(), layout="wide")
     apply_theme(max_width=1400)
+    with st.sidebar:
+        render_nav()
     render_header(
-        "Monitoring",
-        "Local query-log observations. Read-only, with no model or provider calls.",
+        "Monitoring & Observability",
+        "Read-only local query-log telemetry. No model or provider calls.",
         [("Read-only", "muted"), ("Local log", "info")],
+        eyebrow="Agentic RAG",
     )
     render_dashboard()
     render_footer()
