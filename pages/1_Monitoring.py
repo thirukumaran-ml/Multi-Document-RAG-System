@@ -10,6 +10,7 @@ import pandas as pd
 import streamlit as st
 
 from core.query_log import DEFAULT_PATH
+from ui_theme import CYAN, apply_theme, card, fit, mode_scale, page_icon, render_footer, render_header, token_scale
 
 REFERENCE_MODEL = "gemini-2.5-flash"
 REFERENCE_URL = "https://developers.googleblog.com/en/gemini-2-5-thinking-model-updates/"
@@ -117,11 +118,7 @@ def summarize(df):
     }
 
 
-def main():
-    st.set_page_config(page_title="Monitoring", layout="wide")
-    st.title("RAG monitoring")
-    st.caption("Local query-log observations • read-only • no API calls")
-
+def render_dashboard():
     try:
         records, skipped = read_records(DEFAULT_PATH)
     except FileNotFoundError:
@@ -137,7 +134,9 @@ def main():
         return
 
     df = normalise(records)
-    mode = st.selectbox("Pipeline", ["All", *sorted(df["mode"].unique())])
+    select_col, _ = st.columns([1, 3])
+    with select_col:
+        mode = st.selectbox("Pipeline", ["All", *sorted(df["mode"].unique())])
     if mode != "All":
         df = df[df["mode"].eq(mode)].copy()
 
@@ -156,6 +155,8 @@ def main():
                    "Actual free-tier charges may be zero.")
     df["cost"] = estimate_cost(df, input_rate, output_rate)
     s = summarize(df)
+
+    st.subheader("Usage and cost")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Logged requests", s["Requests"])
     c2.metric("Input tokens", f'{s["Input tokens"]:,}' if s["Input tokens"] is not None else "N/A")
@@ -166,6 +167,7 @@ def main():
                f'{s["Complete token records"]}/{len(df)}; cost-eligible: {s["Cost records"]}/{len(df)}. '
                "Token totals include observed partial counts; legacy missing counts are not zero.")
 
+    st.subheader("Performance and safety")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Median latency", f'{s["Median latency (s)"]:.2f} s' if s["Latency n"] else "N/A")
     c2.metric("Blocked", s["Blocked"])
@@ -174,79 +176,101 @@ def main():
     st.caption(f'Latency excludes blocked and unknown-status requests (n={s["Latency n"]}). '
                "Rates use known flags only; low support is an embedding heuristic, not a hallucination rate.")
 
-    st.subheader("Pipeline comparison")
-    comparison = pd.DataFrame([{"Pipeline": name, **summarize(group)}
-                               for name, group in df.groupby("mode")])
-    st.dataframe(comparison, hide_index=True, use_container_width=True)
+    with card():
+        st.subheader("Pipeline comparison")
+        comparison = pd.DataFrame([{"Pipeline": name, **summarize(group)}
+                                   for name, group in df.groupby("mode")])
+        st.dataframe(comparison, hide_index=True, **fit(st.dataframe))
 
     c1, c2 = st.columns(2)
     normal = df[df["blocked"].eq(False) & df["latency_ms"].notna()].copy()
     with c1:
-        st.subheader("Latency by request")
-        if not normal.empty:
-            normal["Seconds"] = normal["latency_ms"] / 1000
-            chart = alt.Chart(
-                normal[["query", "mode", "Seconds"]]
-            ).mark_circle(size=60).encode(
-                x=alt.X("query:Q", title="Log sequence"),
-                y=alt.Y("Seconds:Q", title="Latency (s)",
-                        scale=alt.Scale(zero=True)),
-                color=alt.Color("mode:N", title="Pipeline"),
-                tooltip=["query:Q", "mode:N", "Seconds:Q"],
-            )
-            st.altair_chart(chart, use_container_width=True)
-            st.caption("Log order, excluding blocked requests; not a controlled latency benchmark.")
-        else:
-            st.info("No eligible latency records.")
+        with card():
+            st.subheader("Latency by request")
+            if not normal.empty:
+                normal["Seconds"] = normal["latency_ms"] / 1000
+                chart = alt.Chart(
+                    normal[["query", "mode", "Seconds"]]
+                ).mark_circle(size=70, opacity=0.85).encode(
+                    x=alt.X("query:Q", title="Log sequence"),
+                    y=alt.Y("Seconds:Q", title="Latency (s)",
+                            scale=alt.Scale(zero=True)),
+                    color=alt.Color("mode:N", title="Pipeline", scale=mode_scale()),
+                    tooltip=[alt.Tooltip("query:Q", title="Log #"),
+                             alt.Tooltip("mode:N", title="Pipeline"),
+                             alt.Tooltip("Seconds:Q", title="Latency (s)", format=".2f")],
+                ).properties(height=300).configure_view(strokeWidth=0)
+                st.altair_chart(chart, **fit(st.altair_chart))
+                st.caption("Log order, excluding blocked requests; not a controlled latency benchmark.")
+            else:
+                st.info("No eligible latency records.")
     with c2:
-        st.subheader("Observed tokens by pipeline")
-        known = df.dropna(subset=["input_tokens", "output_tokens"])
-        if not known.empty:
-            totals = known.groupby("mode")[["input_tokens", "output_tokens"]].sum()
-            token_long = totals.rename(columns={
-                "input_tokens": "Input",
-                "output_tokens": "Output"
-            }).reset_index().melt(
-                id_vars="mode",
-                var_name="Token type",
-                value_name="Tokens"
-            )
-            chart = alt.Chart(token_long).mark_bar().encode(
-                x=alt.X("Tokens:Q", stack="zero",
-                        scale=alt.Scale(zero=True)),
-                y=alt.Y("mode:N", title="Pipeline"),
-                color=alt.Color("Token type:N"),
-                tooltip=["mode:N", "Token type:N", "Tokens:Q"],
-            )
-            st.altair_chart(chart, use_container_width=True)
-            st.caption(f"Observed sums, not normalized per request (n={len(known)}).")
-        else:
-            st.info("No observed token counts.")
+        with card():
+            st.subheader("Observed tokens by pipeline")
+            known = df.dropna(subset=["input_tokens", "output_tokens"])
+            if not known.empty:
+                totals = known.groupby("mode")[["input_tokens", "output_tokens"]].sum()
+                token_long = totals.rename(columns={
+                    "input_tokens": "Input",
+                    "output_tokens": "Output"
+                }).reset_index().melt(
+                    id_vars="mode",
+                    var_name="Token type",
+                    value_name="Tokens"
+                )
+                chart = alt.Chart(token_long).mark_bar().encode(
+                    x=alt.X("Tokens:Q", stack="zero",
+                            scale=alt.Scale(zero=True)),
+                    y=alt.Y("mode:N", title="Pipeline"),
+                    color=alt.Color("Token type:N", scale=token_scale()),
+                    tooltip=[alt.Tooltip("mode:N", title="Pipeline"),
+                             alt.Tooltip("Token type:N", title="Token type"),
+                             alt.Tooltip("Tokens:Q", title="Tokens", format=",")],
+                ).properties(height=300).configure_view(strokeWidth=0)
+                st.altair_chart(chart, **fit(st.altair_chart))
+                st.caption(f"Observed sums, not normalized per request (n={len(known)}).")
+            else:
+                st.info("No observed token counts.")
 
     node_rows = [{"Node": k, "Seconds": v / 1000}
                  for nodes in normal["nodes"] for k, v in nodes.items()]
     if node_rows:
-        st.subheader("Agent node latency")
-        node_summary = pd.DataFrame(node_rows).groupby("Node")["Seconds"].agg(["mean", "count"])
-        chart = alt.Chart(
-            node_summary.reset_index()
-        ).mark_bar().encode(
-            x=alt.X("mean:Q", title="Mean seconds",
-                    scale=alt.Scale(zero=True)),
-            y=alt.Y("Node:N", sort="-x"),
-            tooltip=["Node:N", "mean:Q", "count:Q"],
-        )
-        st.altair_chart(chart, use_container_width=True)
-        st.dataframe(node_summary.rename(columns={"mean": "Mean seconds", "count": "Queries with node"}),
-                     use_container_width=True)
-        st.caption("Node times are cumulative within each recorded request; nodes may run more than once.")
+        with card():
+            st.subheader("Agent node latency")
+            node_summary = pd.DataFrame(node_rows).groupby("Node")["Seconds"].agg(["mean", "count"])
+            chart = alt.Chart(
+                node_summary.reset_index()
+            ).mark_bar(color=CYAN).encode(
+                x=alt.X("mean:Q", title="Mean seconds",
+                        scale=alt.Scale(zero=True)),
+                y=alt.Y("Node:N", sort="-x"),
+                tooltip=[alt.Tooltip("Node:N", title="Node"),
+                         alt.Tooltip("mean:Q", title="Mean seconds", format=".2f"),
+                         alt.Tooltip("count:Q", title="Queries with node")],
+            ).configure_view(strokeWidth=0)
+            st.altair_chart(chart, **fit(st.altair_chart))
+            st.dataframe(node_summary.rename(columns={"mean": "Mean seconds", "count": "Queries with node"}),
+                         **fit(st.dataframe))
+            st.caption("Node times are cumulative within each recorded request; nodes may run more than once.")
 
     with st.expander("Recent records (no question text)"):
         columns = ["query", "mode", "model", "blocked", "latency_ms", "llm_calls",
                    "llm_attempts", "input_tokens", "output_tokens", "complete", "cost"]
-        st.dataframe(df[columns].tail(20).iloc[::-1], hide_index=True, use_container_width=True)
+        st.dataframe(df[columns].tail(20).iloc[::-1], hide_index=True, **fit(st.dataframe))
 
     st.caption("Sample/demo data only. Do not expose a monitoring page containing real user activity publicly.")
+
+
+def main():
+    st.set_page_config(page_title="Document Intelligence | Monitoring", page_icon=page_icon(), layout="wide")
+    apply_theme(max_width=1400)
+    render_header(
+        "Monitoring",
+        "Local query-log observations. Read-only, with no model or provider calls.",
+        [("Read-only", "muted"), ("Local log", "info")],
+    )
+    render_dashboard()
+    render_footer()
 
 
 if __name__ == "__main__":
