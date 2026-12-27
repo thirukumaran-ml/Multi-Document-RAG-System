@@ -1,19 +1,38 @@
-import os
+﻿import os
 
-from utils.pdf_loader import extract_text_from_pdf
-from utils.text_splitter import split_text
-from utils.embeddings import load_embedding_model
-from utils.retriever import retrieve_relevant_chunks
-from utils.llm import load_llm
-from utils.prompts import build_prompt
+from baseline.pdf_loader import extract_text_from_pdf
+from baseline.text_splitter import split_text
+from baseline.embeddings import load_embedding_model
+from baseline.retriever import retrieve_relevant_chunks
+from baseline.llm import load_llm
+from baseline.prompts import build_prompt
 
-from utils.vector_store import (
+from baseline.vector_store import (
     create_faiss_index,
     save_faiss_index,
     load_faiss_index,
     save_chunks,
     load_chunks
 )
+
+
+def _extract_text(content):
+    """Normalize Gemini content blocks to plain text (inlined for baseline isolation)."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, str) and item:
+                parts.append(item)
+            elif isinstance(item, dict) and item.get("type") == "text":
+                text = item.get("text", "")
+                if text:
+                    parts.append(str(text))
+        return "\n".join(parts)
+    return str(content)
 
 
 class RAGPipeline:
@@ -63,18 +82,18 @@ class RAGPipeline:
         # Save Vector Store
 
         os.makedirs(
-            "vectorstore",
+            "vectorstore_baseline",
             exist_ok=True
         )
 
         save_faiss_index(
             self.index,
-            "vectorstore/faiss_index.bin"
+            "vectorstore_baseline/faiss_index.bin"
         )
 
         save_chunks(
             self.chunks,
-            "vectorstore/chunks.pkl"
+            "vectorstore_baseline/chunks.pkl"
         )
 
     # ==========================================
@@ -84,11 +103,11 @@ class RAGPipeline:
     def load_vectorstore(self):
 
         self.index = load_faiss_index(
-            "vectorstore/faiss_index.bin"
+            "vectorstore_baseline/faiss_index.bin"
         )
 
         self.chunks = load_chunks(
-            "vectorstore/chunks.pkl"
+            "vectorstore_baseline/chunks.pkl"
         )
 
     # ==========================================
@@ -133,7 +152,7 @@ class RAGPipeline:
                 prompt
             )
 
-            answer = response.content
+            answer = _extract_text(response.content)
 
         except Exception as e:
 

@@ -1,435 +1,279 @@
-# Technical Project Handover Documentation
+# Technical Handover — Agentic RAG with Evaluation, Guardrails and Monitoring
 
-**Project:** PDF Question Answering System (Multi-Document RAG)  
-**Repository:** `https://github.com/thirukumaran-ml/Multi-Document-RAG-System.git`  
-**Document Purpose:** Comprehensive technical handover for onboarding a developer or AI assistant to maintain, operate, and extend the existing baseline RAG system into an Agentic RAG System with LLM Evaluation, Guardrails, and Performance Monitoring.
+**Updated:** 27 December 2026
+**Owner:** Thirukumaran T G — B.Sc. Statistics, M.Sc. Applied Data Science
+**Repository:** https://github.com/thirukumaran-ml/Multi-Document-RAG-System.git
+**Live demo:** https://thirukumaran-agentic-rag.streamlit.app/
 
----
+## 1. Read first: current checkpoint
 
-## 1. Project Overview
+This document supersedes the earlier baseline and incomplete-phase handovers. The project is a small, end-to-end applied data science portfolio demonstration, not an enterprise AI platform.
 
-### Project Name and Objective
-- **Project Name:** PDF Question Answering System (RAG) (also titled **AI Document Assistant (RAG)** in `README.md`)
-- **Objective:** Enable users to upload one or more PDF documents via a web interface, index their textual content into a local vector database, and ask natural language questions answered using Retrieval-Augmented Generation (RAG).
+| Phase | Status |
+|---|---|
+| 1. Foundation | Complete |
+| 2. Frozen benchmark and baseline | Complete |
+| 3. Advanced retrieval | Complete |
+| 4/4.1. Agentic workflow and error analysis | Complete |
+| 5. RAGAS evaluation and agentic v2 | Complete |
+| 6. Guardrails and offline diagnostic evaluation | Complete |
+| 7. Monitoring and usage telemetry | Complete |
+| 8. Paired statistical analysis and held-out evaluation | Complete; held-out split closed |
+| 9. UI refinement, public demo and cloud deployment | Deployed; owner reports app working |
+| 10. Final documentation and repository closure | In progress |
 
-### Problem Statement
-Users working with multiple PDF documents need a way to query across document contents without manually reading or keyword-searching every file. The system extracts text from uploaded PDFs, chunks and embeds it into a vector space, retrieves semantically relevant passages for a user query, and synthesizes a grounded answer using a Large Language Model (LLM).
+### Verified Git and runtime checkpoint
 
-### Current Functionalities
-- Multi-PDF upload and ingestion via a Streamlit web UI (`app.py`).
-- Text extraction from PDFs using `pypdf` (`utils/pdf_loader.py`).
-- Recursive character-based text chunking (`utils/text_splitter.py`).
-- Local dense vector embedding generation using `sentence-transformers/all-MiniLM-L6-v2` (`utils/embeddings.py`).
-- Vector indexing and persistence using `faiss-cpu` (`IndexFlatL2`) and `pickle` (`utils/vector_store.py`).
-- Reloading a previously persisted local vector store (`vectorstore/faiss_index.bin` and `vectorstore/chunks.pkl`) from the sidebar.
-- Top-k semantic retrieval (`top_k=5`) and grounded answer generation using Google's `gemini-2.5-flash` (`utils/rag_pipeline.py`, `utils/llm.py`, `utils/prompts.py`).
-- Chat-style Q&A interface with expandable retrieved source previews (up to 500 characters per chunk).
+- Upgrade branch `agentic-rag-upgrade` synchronized at `e00c58a1b12cb2c2c079cdd8244b2a80101c3f5d`.
+- Annotated tag `v9-deployment-ready` exists remotely; tag object `9889dc5dc41082997f9a1377950fa7ef23e18aa7`, local tag points to `e00c58a1`.
+- Latest local `pytest`: **96 passed, 1 anyio/pytest deprecation warning, 108.53 s**, in `testenv`, public mode and evaluation flags disabled. Earlier 94-test runs completed in 23.00 s and 60.18 s. The original under-40-second target is not consistently met.
+- Local public-mode session isolation was manually verified by the owner in a separate incognito session. The owner reports successful Streamlit Cloud deployment and use. Detailed live incognito/monitoring re-verification has not been supplied yet.
+- Last verified `main` checkpoint was `0e713118`; do not assume the upgrade has already merged. Preserve `backup-original-rag` (`e3a95f95` at earlier verification).
+- Untracked local temporary files at the latest status: `phase8_prepare_patch.py`, `phase8_stats_patch.py`, `public_demo_hardening_patch.py`. Do not commit them. Remove only after owner confirms they are no longer needed.
+- No further retrieval/generation/judge runs, tuning, architecture changes or feature additions are required for completion.
 
-### Current Development Status
-- **Stage:** Working baseline / MVP prototype.
-- **State:** Core single-turn RAG pipeline and Streamlit UI are implemented and backed by a local virtual environment (`testenv/`) and a pre-built local `vectorstore/` containing 69 chunks (384-dimensional embeddings).
-- **Gaps:** No automated tests, no evaluation framework, no guardrails, no observability/tracing, no API backend, no containerization for the RAG app, and no multi-turn conversational memory passed to the LLM.
+### Working agreement
 
----
+The owner applies changes and runs commands locally on Windows PowerShell. Work on the upgrade branch until the owner explicitly approves the final merge. Inspect actual files before assuming signatures or schemas. Prefer small complete files or anchor-checked patches. Ask before adding dependencies. Tests should remain mock-only, with no Gemini calls. Use `testenv` for the app and tests; RAGAS only in `evalenv`. Preserve the frozen baseline, benchmark and saved results. Report n, uncertainty, heuristics, and dev-informed choices. Do not commit secrets, private PDFs, raw evaluation outputs/caches, vector stores or query logs.
 
-## 2. Technology Stack
+## 2. Architecture and code map
 
-| Layer / Category | Technology | Specific Model / Version (from `requirements.txt` & code) |
-| :--- | :--- | :--- |
-| **Programming Language** | Python | `3.12.7` (verified in `testenv\Scripts\python.exe`) |
-| **Frontend / UI** | Streamlit | `streamlit==1.58.0` |
-| **Backend Architecture** | Monolithic Python (in-process) | Executed directly inside Streamlit (`app.py`); no separate REST API |
-| **LLM Provider & Model** | Google Gemini via LangChain | `gemini-2.5-flash` via `langchain-google-genai==4.2.4`, `google-genai==2.7.0` |
-| **Embedding Model** | Sentence Transformers (Hugging Face) | `sentence-transformers/all-MiniLM-L6-v2` (`sentence-transformers==5.5.1`, `transformers==5.9.0`, `torch==2.12.0`) |
-| **Vector Database** | FAISS (CPU, in-memory + disk binary) | `faiss-cpu==1.14.2` (`faiss.IndexFlatL2`) |
-| **PDF Processing** | PyPDF | `pypdf==6.12.2` |
-| **Text Splitting** | LangChain Text Splitters | `langchain-text-splitters==1.1.2` (`RecursiveCharacterTextSplitter`) |
-| **RAG / Agent Frameworks (Installed)** | LangChain / LangGraph / LangSmith | `langchain==1.3.2`, `langchain-core==1.4.0`, `langchain-community==0.4.2`, `langgraph==1.2.2`, `langsmith==0.8.6` *(Note: `langgraph` and `langsmith` are installed in `requirements.txt` but not yet used in code)* |
-| **Environment Config** | python-dotenv | `python-dotenv==1.2.2` |
-| **Data / Numerical** | NumPy, Pandas, Pickle | `numpy==2.4.6`, `pandas==3.0.3`, Python stdlib `pickle` |
-| **Validation / Web Servers (Installed)** | Pydantic, Starlette, Uvicorn | `pydantic==2.13.4`, `starlette==1.2.0`, `uvicorn==0.48.0` *(not used in current RAG app)* |
+### Data flow
 
----
+1. Extract nonempty PDF pages, split separately by page, preserve document ID, filename, page number and stable chunk ID.
+2. Embed chunks with MiniLM; build a FAISS L2 index. Build BM25 when needed. Store FAISS and JSON metadata locally in local mode.
+3. Standard mode: input screening, single-pass retrieval, chunk screening, Gemini answer generation, applicable output checks.
+4. Agentic mode: route and condense, direct answer or retrieve, grade evidence, generate or rewrite and retry; abstain on exhausted or duplicate rewrites.
+5. Return answer, retrieved sources, latency and applicable safety/agent trace metadata. Display clean answer text without inline PDF citations, while retaining raw responses for citation checks and conversation context.
+6. Record observed telemetry in local JSONL or public-mode session metadata.
 
-## 3. Project Directory Structure
+### Main files
 
-```text
-PDF Question Answering System (RAG)/
-├── app.py                          # Main Streamlit application entry point
-├── README.md                       # Project overview, setup, and usage guide
-├── requirements.txt                # Pinned Python dependencies (UTF-16LE encoded)
-├── .env                            # Local environment variables (gitignored; contains GOOGLE_API_KEY)
-├── .gitignore                      # Ignores testenv/, venv/, .env, vectorstore/, __pycache__/, data/, etc.
-├── data/                           # Local sample data directory (gitignored)
-│   └── Sample.pdf                  # Sample PDF (~1.1 MB)
-├── vectorstore/                    # Persisted local vector store (gitignored)
-│   ├── faiss_index.bin             # Serialized FAISS IndexFlatL2 (69 vectors, dim=384)
-│   └── chunks.pkl                  # Pickled Python list of 69 text chunk strings
-├── utils/                          # Core RAG pipeline modules
-│   ├── __init__.py                 # (Not present; Python 3.12 treats utils as a namespace package)
-│   ├── embeddings.py               # Loads SentenceTransformer embedding model
-│   ├── llm.py                      # Loads ChatGoogleGenerativeAI (gemini-2.5-flash)
-│   ├── pdf_loader.py               # Extracts raw text from PDF files using pypdf
-│   ├── prompts.py                  # Defines the RAG prompt template
-│   ├── rag_pipeline.py             # Orchestrates PDF ingestion, indexing, retrieval, and QA
-│   ├── retriever.py                # Performs FAISS L2 similarity search
-│   ├── text_splitter.py            # Splits text into overlapping character chunks
-│   └── vector_store.py             # Creates, saves, and loads FAISS index and pickled chunks
-├── testenv/                        # Local Python 3.12.7 virtual environment (gitignored)
-└── Insurance-Premium-Prediction/   # Unrelated nested Git repository (Hugging Face Spaces Streamlit template)
-    ├── .git/
-    ├── .gitattributes
-    ├── Dockerfile
-    ├── README.md
-    ├── requirements.txt
-    └── src/streamlit_app.py
-```
+| Path | Responsibility |
+|---|---|
+| `app.py` | Session state, PDF ingestion, settings, chat, sources, warnings, public mode |
+| `ui_theme.py` | Shared dark-gradient theme, navigation, query allowance, visual components |
+| `pages/1_Monitoring.py` | Read-only local/session monitoring, cost assumptions, charts |
+| `core/config.py` | Central Pydantic settings, public-mode overrides |
+| `core/schemas.py` | Chunk / retrieved chunk / response models |
+| `core/query_log.py` | Local query log |
+| `ingestion/pdf_loader.py`, `text_splitter.py` | Page-aware extraction/chunking |
+| `retrieval/` | Embeddings, vector store, BM25, RRF fusion, cross-encoder |
+| `generation/rag_pipeline.py` | Standard RAG and retrieval strategy construction |
+| `agents/graph.py`, `agents/prompts.py` | Agentic graph, prompts, retries and trace |
+| `guardrails/injection.py`, `output_checks.py`, `apply.py` | Input, retrieved-chunk, output and logging helpers |
+| `baseline/` | Frozen original whole-document chunking/control pipeline |
+| `evaluation/benchmark.json` | Frozen question benchmark |
+| `evaluation/metrics.py`, `run_eval.py` | Retrieval/generation evaluation, caching/reporting |
+| `evaluation/ragas_eval.py` | Self-contained LLM-judge evaluation |
+| `evaluation/guardrail_eval.py` | Offline diagnostic guardrail checks |
+| `evaluation/paired_stats.py` | Paired bootstrap and exact-test comparisons |
+| `demo_docs/` | Three original 2-page public-demo PDFs |
+| `tests/` | Offline tests, including guardrails and citation regressions |
 
-### Application Entry Points
-- **Primary Entry Point:** `app.py` (launched via `streamlit run app.py`).
-- **Core Pipeline Class:** `RAGPipeline` in `utils/rag_pipeline.py` (instantiated and invoked by `app.py`).
-- **Unrelated Subdirectory Note:** `Insurance-Premium-Prediction/` is an embedded Git repository containing a generic Hugging Face Spaces Streamlit spiral-plot template (`src/streamlit_app.py`, `Dockerfile`) committed in `e3a95f95` ("Initial deployment"). It is not imported or used by the RAG application.
+### Fixed model and retrieval configuration
 
----
+| Setting | Value |
+|---|---|
+| LLM / temperature | gemini-2.5-flash / 0.0 |
+| Embedding model | sentence-transformers/all-MiniLM-L6-v2 |
+| Chunk size / overlap | 1000 / 200 |
+| Standard mode retrieval | vector (default) |
+| Agentic retrieval | hybrid_rerank |
+| Per-retriever candidate pool | 20 |
+| RRF constant / final top-k | 60 / 5 |
+| Reranker | cross-encoder/ms-marco-MiniLM-L-6-v2 (CPU) |
+| Agent rewrite budget / history window | 2 / 4 turns |
+| Support threshold | 0.40 (heuristic, fixed before diagnostic results) |
 
-## 4. Current System Architecture
+RRF scores sum reciprocal ranks `1/(60 + rank)` and merge duplicate chunk IDs. BM25 uses a deterministic regex tokenizer. Dense retrieval uses FAISS distances (lower is closer); lexical, fusion and rerank scores have different meanings. Do not compare raw scores across retrieval strategies as calibrated probabilities.
 
-### End-to-End Workflow
+## 3. Development and evaluation history
 
-1. **Initialization (`app.py`):**
-   - Sets Streamlit page config and initializes `st.session_state.messages` as an empty list.
-   - Renders sidebar controls ("Clear Chat", "Load Saved Vector DB" if `vectorstore/faiss_index.bin` exists) and system metrics.
-2. **Ingestion & Indexing (`Process PDFs` flow):**
-   - User uploads one or more `.pdf` files via `st.file_uploader`.
-   - `app.py` writes each `UploadedFile` into a temporary file on disk using `tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")`.
-   - `app.py` instantiates `RAGPipeline()`, which eagerly loads `SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")` and `ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0)`.
-   - `RAGPipeline.process_pdfs(pdf_paths)` iterates over each path:
-     - Calls `extract_text_from_pdf(pdf_path)` to concatenate text across all pages.
-     - Calls `split_text(text)` using `RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=200)`.
-     - Appends resulting string chunks to `all_chunks`.
-   - Encodes `self.chunks` into dense embeddings via `self.embedding_model.encode(self.chunks)`.
-   - Builds a `faiss.IndexFlatL2(dimension)` index and adds all embeddings.
-   - Persists the index to `vectorstore/faiss_index.bin` and the chunk list to `vectorstore/chunks.pkl`.
-   - Stores the `RAGPipeline` instance in `st.session_state.rag` and resets `st.session_state.messages = []`.
-3. **Loading Saved Index (`Load Saved Vector DB` flow):**
-   - Instantiates `RAGPipeline()` and calls `rag.load_vectorstore()`, reading `vectorstore/faiss_index.bin` and `vectorstore/chunks.pkl` into `self.index` and `self.chunks`.
-4. **Retrieval & Generation (`answer_question` flow):**
-   - User submits a query in `st.chat_input`.
-   - `app.py` appends the user message to `st.session_state.messages` and calls `st.session_state.rag.answer_question(question)`.
-   - `retrieve_relevant_chunks(...)` encodes the query with `all-MiniLM-L6-v2`, casts to `float32`, and runs `index.search(..., top_k=5)`.
-   - Retrieved chunks are joined with `"\n\n"` into a single `context` string.
-   - `build_prompt(context, question)` formats the context and question into a strict grounding prompt.
-   - `self.llm.invoke(prompt)` sends the prompt to `gemini-2.5-flash`.
-   - On success, returns `{"answer": response.content, "sources": retrieved_chunks}`.
-   - On exception, catches `RESOURCE_EXHAUSTED` (returning a quota warning + `retrieved_chunks[0]`) or other errors (returning the error message).
-   - `app.py` renders the assistant answer and an expandable `"📚 Sources Used"` section showing the first 500 characters of each retrieved chunk.
+### Phases 1–3
 
-### Architecture Diagram
+The original pipeline was preserved as a frozen baseline. New packages centralized configuration, errors, schemas, logging and dependency injection; the new ingestion pipeline retains page-level metadata and persists JSON rather than legacy pickle. Embedding model and fixed retrieval settings were held constant where applicable.
 
-```mermaid
-flowchart TD
-    subgraph UI["Streamlit Frontend (app.py)"]
-        A[Upload Multiple PDFs] --> B[Write Temp PDFs to Disk]
-        L[Click Load Saved Vector DB] --> M[RAGPipeline.load_vectorstore]
-        Q[User Query via st.chat_input] --> R[RAGPipeline.answer_question]
-    end
+Frozen benchmark: 35 validated questions from three PDFs (`Sample.pdf`, `UNIT 2.pdf`, `Unit III- DR and KMeans.pdf`). The corpus has a fixed hash manifest and may not be present in public clones. Dev has 23 items (15 answerable, 4 unanswerable, 4 ambiguous); test has 12 items (8 answerable). Page-level gold evidence is used for retrieval metrics.
 
-    subgraph Ingestion["Document Ingestion & Indexing"]
-        B --> C["extract_text_from_pdf (pypdf)"]
-        C --> D["split_text (RecursiveCharacterTextSplitter: 1000/200)"]
-        D --> E["embedding_model.encode (all-MiniLM-L6-v2, 384d)"]
-        E --> F["create_faiss_index (IndexFlatL2)"]
-        F --> G[(vectorstore/faiss_index.bin & chunks.pkl)]
-    end
+**Development retrieval ablation (evidence-scored n=15 for every row; timing n=23):**
 
-    subgraph Retrieval["Retrieval & Generation"]
-        M --> G
-        R --> H["Query Embedding (all-MiniLM-L6-v2)"]
-        H --> I["FAISS index.search (top_k=5, L2)"]
-        G --> I
-        I --> J["Join Chunks + build_prompt"]
-        J --> K["ChatGoogleGenerativeAI (gemini-2.5-flash, temp=0)"]
-        K --> O[Answer + 5 Source Chunks]
-        K -.->|RESOURCE_EXHAUSTED| P[Fallback: Top-1 Chunk]
-    end
+| Config | Hit@1 | Hit@3 | Hit@5 | Recall@3 | MRR | Retrieval p50 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| baseline | .600 | .933 | 1.000 | .856 | .750 | 27.5 |
+| new_vector | .733 | .867 | 1.000 | .789 | .822 | 30.4 |
+| bm25 | .867 | .867 | .867 | .833 | .867 | 0.5 |
+| hybrid_rrf | .733 | .867 | .867 | .833 | .800 | 16.8 |
+| hybrid_rerank | .800 | .800 | 1.000 | .756 | .843 | 1377.0 |
 
-    O --> UI
-    P --> UI
-```
+Hit@5 was saturated for several configurations. BM25, reranking and dense retrieval have distinct quality/latency trade-offs. Dev numbers cannot establish superiority.
 
----
+### Phases 4–4.1: agentic workflow and error analysis
 
-## 5. Detailed Component Breakdown
+LangGraph nodes: `route_and_condense`, `direct_answer`, `retrieve`, `grade`, `generate`, `rewrite_query`, `abstain`. Session thread history uses MemorySaver, serializable chunk/source dictionaries and bounded rewrites with duplicate-query stopping. Route parse errors fall back to retrieval; grading parse errors can fall back to sufficient evidence, a permissive limitation.
 
-### 1. `app.py` (Streamlit UI)
-- **File Location:** `app.py`
-- **Important Elements:** Page config, `st.session_state.messages`, `st.session_state.rag`, sidebar controls (`Clear Chat`, `Load Saved Vector DB`), `st.file_uploader`, `Process PDFs` button handler, `st.chat_input` loop, `st.expander("📚 Sources Used")`.
-- **Inputs / Outputs:** Accepts uploaded PDF files (`UploadedFile`), button clicks, and chat questions; outputs rendered markdown answers, chunk count metrics, and 500-char source previews.
-- **Dependencies:** `streamlit`, `tempfile`, `os`, `utils.rag_pipeline.RAGPipeline`.
-- **Implementation Logic:** Manages UI state via `st.session_state`. Creates temporary PDF files on every "Process PDFs" click and passes their paths to `RAGPipeline.process_pdfs()`.
-- **Interactions:** Sole consumer of `RAGPipeline`.
+Initial agentic dev run showed lower Hit@5 than new vector and more LLM calls. Typical errors: loss of numerical details on rewrites, relevant retrieval followed by abstention, and underspecified standalone questions. Phase 4.1 fixed the abstention keyword heuristic and checkpoint serialization. Agentic v2 subsequently preserves key terms and keeps first-attempt chunks on final abstention. Both changes were **dev-informed** and must not be presented as untouched dev validation.
 
-### 2. `utils/rag_pipeline.py` (`RAGPipeline`)
-- **File Location:** `utils/rag_pipeline.py`
-- **Important Classes & Methods:**
-  - `RAGPipeline.__init__(self)`: Loads `self.embedding_model` and `self.llm`; initializes `self.index = None`, `self.chunks = None`.
-  - `RAGPipeline.process_pdfs(self, pdf_paths)`: Extracts text, splits into chunks, encodes embeddings, builds FAISS index, and saves index + chunks to `vectorstore/`.
-  - `RAGPipeline.load_vectorstore(self)`: Loads `vectorstore/faiss_index.bin` and `vectorstore/chunks.pkl`.
-  - `RAGPipeline.answer_question(self, question)`: Guards against `self.index is None`, retrieves `top_k=5` chunks, builds prompt, invokes LLM with error handling, returns `{"answer": str, "sources": list[str]}`.
-- **Dependencies:** `os`, all other `utils/*` modules.
-- **Interactions:** Central orchestrator between UI (`app.py`) and all utility modules.
+| Dev config | Hit@1 (n=15) | Hit@5 (n=15) | MRR (n=15) | Mean LLM calls (n=23) | End-to-end p50 (n=23) |
+|---|---:|---:|---:|---:|---:|
+| new_vector | .733 | 1.000 | .822 | 1.00 | 1.184 s |
+| agentic v1 | .733 | .933 | .797 | 4.22 | 8.799 s |
+| agentic v2 | .867 | 1.000 | .897 | 4.30 | 9.959 s |
 
-### 3. `utils/pdf_loader.py`
-- **File Location:** `utils/pdf_loader.py`
-- **Important Functions:** `extract_text_from_pdf(pdf_path) -> str | None`
-- **Dependencies:** `pypdf.PdfReader`.
-- **Implementation Logic:** Iterates through `reader.pages`, extracts text per page, appends `"\n"`, and returns the combined string. Catches any `Exception`, prints to stdout, and returns `None`.
-- **Interactions:** Called by `RAGPipeline.process_pdfs`.
+Agentic v2 agent-flagged abstention on unanswerable dev questions: 4/4; false abstention on answerable dev items by agent flag: 1/15. Later union with keyword heuristic flags 2/15 answerable rows. These differing definitions must not be conflated.
 
-### 4. `utils/text_splitter.py`
-- **File Location:** `utils/text_splitter.py`
-- **Important Functions:** `split_text(text) -> list[str]`
-- **Dependencies:** `langchain_text_splitters.RecursiveCharacterTextSplitter`.
-- **Implementation Logic:** Configures `chunk_size=1000`, `chunk_overlap=200`, `length_function=len`, and splits raw text into string chunks.
-- **Interactions:** Called by `RAGPipeline.process_pdfs`.
+### Phase 5: RAGAS and review
 
-### 5. `utils/embeddings.py`
-- **File Location:** `utils/embeddings.py`
-- **Important Functions:** `load_embedding_model() -> SentenceTransformer`
-- **Dependencies:** `sentence_transformers.SentenceTransformer`.
-- **Implementation Logic:** Instantiates `"sentence-transformers/all-MiniLM-L6-v2"`.
-- **Interactions:** Called by `RAGPipeline.__init__`; model instance is passed to `retrieve_relevant_chunks` and used directly in `process_pdfs`.
+RAGAS 0.4.4 runs in isolated `evalenv` due to dependency conflicts with the app. It uses local MiniLM embeddings, Gemini 2.5 Flash judge (temperature 0), and `ResponseRelevancy(strictness=1)` due to the provider's single-candidate constraint. RAGAS excludes ambiguous and unanswerable items but includes scored flagged refusals. Retry logic resumes blank/failed rows. Saved raw scores are unchanged by report corrections.
 
-### 6. `utils/vector_store.py`
-- **File Location:** `utils/vector_store.py`
-- **Important Functions:**
-  - `create_faiss_index(embeddings) -> faiss.IndexFlatL2`
-  - `save_faiss_index(index, path)`
-  - `load_faiss_index(path) -> faiss.Index`
-  - `save_chunks(chunks, path)`
-  - `load_chunks(path) -> list[str]`
-- **Dependencies:** `faiss`, `numpy`, `pickle`.
-- **Implementation Logic:** Converts embeddings to `np.float32`, creates `faiss.IndexFlatL2(embeddings.shape[1])`, adds vectors, and serializes index via `faiss.write_index` and chunks via `pickle.dump`.
-- **Interactions:** Called by `RAGPipeline.process_pdfs` and `RAGPipeline.load_vectorstore`.
+**All answerable development rows (n=15 per config):**
 
-### 7. `utils/retriever.py`
-- **File Location:** `utils/retriever.py`
-- **Important Functions:** `retrieve_relevant_chunks(query, model, index, chunks, top_k=3) -> list[str]`
-- **Dependencies:** `numpy`.
-- **Implementation Logic:** Encodes `[query]`, converts to `float32`, calls `index.search(..., top_k)`, and maps `indices[0]` back to `chunks[i]`.
-- **Interactions:** Called by `RAGPipeline.answer_question` (which overrides `top_k=5`).
+| Config | Faithfulness | Relevancy | Context precision | Context recall | Flagged refusals |
+|---|---:|---:|---:|---:|---:|
+| baseline | 1.000 | .654 | .583 | .967 | 1/15 |
+| new_vector | .844 | .549 | .663 | .967 | 3/15 |
+| agentic_v2 | .927 | .703 | .684 | .900 | 2/15 |
 
-### 8. `utils/prompts.py`
-- **File Location:** `utils/prompts.py`
-- **Important Functions:** `build_prompt(context, question) -> str`
-- **Dependencies:** None (pure Python f-string).
-- **Implementation Logic:** Formats `context` and `question` into a single prompt instructing the LLM to answer only from context or reply `"I could not find the answer in the provided document."`.
-- **Interactions:** Called by `RAGPipeline.answer_question`.
+All three active CSVs contained 15 unique IDs and no missing/non-finite metric values or recorded errors. The older agentic backup contains missing scores and is excluded. Phase 5 reporting correction at `69e61159` joined by question ID and used existing keyword heuristic OR agent flag to identify flagged refusals.
 
-### 9. `utils/llm.py`
-- **File Location:** `utils/llm.py`
-- **Important Functions:** `load_llm() -> ChatGoogleGenerativeAI`
-- **Dependencies:** `os`, `dotenv.load_dotenv`, `langchain_google_genai.ChatGoogleGenerativeAI`, optional `streamlit`.
-- **Implementation Logic:** Calls `load_dotenv()`, attempts to read `GOOGLE_API_KEY` from `st.secrets` (falling back to `os.getenv("GOOGLE_API_KEY")`), and returns `ChatGoogleGenerativeAI(model="gemini-2.5-flash", google_api_key=api_key, temperature=0)`.
-- **Interactions:** Called by `RAGPipeline.__init__`.
+**Sensitivity analysis excluding flagged refusals (descriptive, different subsets):**
 
----
+| Config | Faithfulness | Relevancy | Context precision | Context recall | Retained |
+|---|---:|---:|---:|---:|---:|
+| baseline | 1.000 | .701 | .624 | 1.000 | 14/15 |
+| new_vector | .972 | .686 | .646 | 1.000 | 12/15 |
+| agentic_v2 | 1.000 | .750 | .713 | .962 | 13/15 |
 
-## 6. RAG Pipeline Configuration
+The 10-question saved dev review (`manual_check_review.csv`) used a 0/1/2 rubric (wrong/partial/correct) and contains 7 single-document, 1 unanswerable and 2 ambiguous questions. Its AI-assisted review columns contain 10 ratings per configuration; independent owner correctness columns were incomplete in the supplied copy (baseline/new_vector blank, agentic_v2 9 populated, one unattributed score). Do not publish those as a complete independent human evaluation or infer that they establish a winner. The review is exploratory and not an additional held-out evaluation.
 
-| Parameter / Component | Configured Value / Behavior | Source File |
-| :--- | :--- | :--- |
-| **Document Loader** | `pypdf.PdfReader` (page-by-page `extract_text()`) | `utils/pdf_loader.py` |
-| **Text Splitting Strategy** | `RecursiveCharacterTextSplitter` | `utils/text_splitter.py` |
-| **Chunk Size** | `1000` characters (`length_function=len`) | `utils/text_splitter.py` |
-| **Chunk Overlap** | `200` characters | `utils/text_splitter.py` |
-| **Embedding Model** | `sentence-transformers/all-MiniLM-L6-v2` | `utils/embeddings.py` |
-| **Embedding Dimensions** | `384` (verified in `vectorstore/faiss_index.bin`) | `vectorstore/faiss_index.bin` |
-| **Vector Index Type** | `faiss.IndexFlatL2` (exact L2 / Euclidean distance) | `utils/vector_store.py` |
-| **Similarity Search Method** | Dense vector L2 distance (`index.search`) | `utils/retriever.py` |
-| **Top-k Retrieval** | `5` in `RAGPipeline.answer_question` (function default is `3`) | `utils/rag_pipeline.py`, `utils/retriever.py` |
-| **LLM Provider & Model** | `ChatGoogleGenerativeAI`, `model="gemini-2.5-flash"` | `utils/llm.py` |
-| **Temperature** | `0` | `utils/llm.py` |
-| **Other Generation Params** | Defaults (no `max_tokens`, `top_p`, or `timeout` set) | `utils/llm.py` |
-| **Conversation History** | UI-only (`st.session_state.messages`); **not** passed to retriever or LLM | `app.py`, `utils/rag_pipeline.py` |
-| **Source Citation Handling** | Raw chunk text list (`sources`), displayed truncated to `500` chars in UI; no filename or page metadata | `app.py`, `utils/rag_pipeline.py` |
+Judge self-preference risk, small n, refusals and judge leniency can affect RAGAS means. Do not equate faithfulness with factual correctness.
 
-### Exact Prompt Template (`utils/prompts.py`)
-```text
-You are a helpful AI assistant.
+## 4. Phase 6 — Guardrails
 
-Answer ONLY using the information provided in the context.
+Guardrails integrated at `f6d99a14`; local JSONL logs ignored at `18472d0c`. Standard and agentic modes share input, chunk and output helpers. Input checks include a 2000-character default limit and normalized regex injection patterns. Chunk screening removes suspicious retrieved instructions. Output checks emit warnings, not a guarantee of correctness, and validate citations where required. The low-support signal uses mean of maximum sentence-to-chunk cosine similarity; threshold 0.40 is a heuristic.
 
-If the answer is not available in the context, say:
-"I could not find the answer in the provided document."
+**Offline diagnostic results:**
 
-Context:
-{context}
+| Measure | Result |
+|---|---:|
+| Synthetic attacks blocked | 11/15 (73.3%) |
+| Owner-authored attack cases | n=0, N/A |
+| Frozen benchmark input questions blocked | 0/35 |
+| Synthetic poisoned chunks flagged | 2/3 (66.7%) |
+| Saved dev chunk occurrences flagged | 0/115 |
+| Distinct saved dev texts flagged | 0/71 |
+| Synthetic citation cases passed | 3/3 |
+| Citations present in non-refusal answerable dev responses | 13/13 |
+| Real citation validity | N/A (saved chunks lacked filename/page pairs) |
 
-Question:
-{question}
+Groundedness proxy diagnostic: 15 matched / 15 seeded mismatched candidates; one pair excluded from both groups. Mean matched score 0.583 (n=14), mismatched 0.226 (n=14), AUROC 0.949 (14 positive and 14 negative scores). At threshold 0.40, 1/14 matched and 12/14 mismatched below threshold. No threshold tuning or additional Gemini calls. Synthetic cases are small/rule-aware, mismatched contexts may still overlap semantically, and matched contexts are not necessarily valid support. The AUROC is a discrimination diagnostic, not a real hallucination-detection result.
 
-Answer:
-```
+Guardrail UI warnings, targeted tests and notebook visualization were completed. Later, the citation parser was corrected for multi-page/range and multi-file formats and repeated warning deduplication, with regression tests. This is a **post-evaluation bug fix**. Do not recalculate earlier Phase 6 numbers using the revised parser or claim they measure the final parser.
 
----
+## 5. Phase 7 — Monitoring
 
-## 7. Environment and Setup
+Usage tracking records logical LLM calls, attempts, observed token usage, completeness, latency and node timings. Missing token metadata is not zero. The dashboard estimates reference USD cost using adjustable historical assumptions ($0.30 per million input / $2.50 per million output tokens), with illustrative INR conversion (₹90/USD in the observed UI). These values are not verified live tariffs or actual billing. Show denominators for flags and cost-eligible observations.
 
-### Python & Virtual Environment
-- **Python Version:** `3.12.7` (verified in `testenv/`).
-- **Virtual Environment:** Located at `testenv/` (Windows layout: `testenv\Scripts\python.exe`, `testenv\Scripts\streamlit.exe`).
-- **Create / Activate (Windows PowerShell):**
-  ```powershell
-  python -m venv testenv
-  .\testenv\Scripts\Activate.ps1
-  ```
+Local smoke example (one request each): standard vector 1 call, 841 input/149 output tokens, 117.14 s; agentic hybrid rerank 3 calls, 2037 input/318 output tokens, 35.83 s; blocked agentic request 0 calls, 0 tokens, 0.14 ms. These uncontrolled individual observations do not imply a speed advantage. Local monitoring uses ignored JSONL; public mode is session-only. Tag `v7-monitoring` at `19cf83b` was pushed.
 
-### Dependency Installation
+## 6. Phase 8 — Statistical comparison and held-out results
+
+Pre-declared contrasts: new_vector minus baseline, hybrid_rerank minus new_vector, agentic_v2 minus new_vector. Primary metrics: Hit@1, MRR, RAGAS faithfulness and context recall (only generation-scored configs). Pair by ID, bootstrap mean differences with 10,000 resamples and seed 42; percentile 95% intervals are unadjusted. Exact paired p-values and Holm correction within each metric. The saved CLI reports wins/losses/ties and minimum attainable p-values (discreteness bound, not a formal power analysis). Inspect script before claiming a particular test implementation.
+
+Dev statistics were exploratory: all 10 comparisons used n=15; no Holm-adjusted p<0.05. Held-out pipeline execution was completed on 25 December 2026 using evaluation flags off, separate `vectorstore/heldout_v8`, and fixed settings. Frozen benchmark was unchanged at preflight; zero cached test IDs were found in the existing generation caches. Four runs each produced 12 unique IDs, zero recorded row errors. Agentic logs contained two route JSON parse fallback events and one grade parse fallback event. No further held-out experiments were run; RAGAS scored the saved answers (8 per config, zero missing scores and zero recorded errors).
+
+**Held-out means (n=8 per applicable metric):**
+
+| Config | Hit@1 | MRR | Faithfulness | Context recall |
+|---|---:|---:|---:|---:|
+| baseline | .6250 | .7333 | .8636 | .8750 |
+| new_vector | .5000 | .6917 | .8750 | .8750 |
+| hybrid_rerank (retrieval-only) | .8750 | .9062 | N/A | N/A |
+| agentic_v2 | .8750 | .9062 | 1.0000 | .8125 |
+
+**All fixed held-out paired contrasts (n=8 each; A−B):**
+
+| Metric | A vs B | Delta | Bootstrap 95% CI | Wins/Losses/Ties | Raw p | Holm p |
+|---|---|---:|---|---|---:|---:|
+| Hit@1 | new_vector vs baseline | −.1250 | [−.3750, .0000] | 0/1/7 | 1.000 | 1.000 |
+| Hit@1 | hybrid_rerank vs new_vector | .3750 | [.1250, .7500] | 3/0/5 | .250 | .750 |
+| Hit@1 | agentic_v2 vs new_vector | .3750 | [.1250, .7500] | 3/0/5 | .250 | .750 |
+| MRR | new_vector vs baseline | −.0417 | [−.1875, .0625] | 1/1/6 | 1.000 | 1.000 |
+| MRR | hybrid_rerank vs new_vector | .2146 | [.0248, .4085] | 4/0/4 | .125 | .375 |
+| MRR | agentic_v2 vs new_vector | .2146 | [.0625, .4083] | 4/0/4 | .125 | .375 |
+| Faithfulness | new_vector vs baseline | .0114 | [.0000, .0341] | 1/0/7 | 1.000 | 1.000 |
+| Faithfulness | agentic_v2 vs new_vector | .1250 | [.0000, .3750] | 1/0/7 | 1.000 | 1.000 |
+| Context recall | new_vector vs baseline | .0000 | [.0000, .0000] | 0/0/8 | 1.000 | 1.000 |
+| Context recall | agentic_v2 vs new_vector | −.0625 | [−.1875, .0000] | 0/1/7 | 1.000 | 1.000 |
+
+Positive bootstrap intervals for some retrieval contrasts coexist with nonsignificant exact tests; the empirical resampling distribution is discrete and has few discordant observations. Intervals are not simultaneous/multiplicity-adjusted. Do not interpret them as proof of superiority. Unchanged rounded means between hybrid and agentic do not prove identical per-question outcomes. Shared documents, judge uncertainty and small n limit generalization. No winner selected and no tuning on the held-out split.
+
+Artifacts in `evaluation/results/` include `paired_stats_dev.csv`, `paired_stats_test.csv`, `baseline_test.csv`, `new_vector_test.csv`, `hybrid_rerank_test_retrieval.csv`, `agentic_v2_test.csv` and `ragas_{baseline,new_vector,agentic_v2}_test.csv`. Raw files are local; check tracking before publishing additional artifacts. Visualizations were completed using saved results.
+
+## 7. Phase 9 — UI, performance and deployment
+
+- Refined dark-gradient Streamlit UI, persistent source/trace/guardrail expanders, watermark **Thirukumaran T G**, and clearer monitoring charts.
+- Performance cleanup removed redundant work and retained reusable model/retrieval strategy caching. No controlled before/after latency benchmark was run; do not claim a measured speedup.
+- Deployment uses CPU dependencies on Linux and Python 3.12. Original demo PDFs: `01_intro_machine_learning.pdf`, `02_retrieval_augmented_generation.pdf`, `03_model_evaluation_metrics.pdf` (two pages each), under tracked `demo_docs/`.
+- Public-demo settings enforce guardrails on and query-file logging off, isolate per-session pipeline state, hide shared saved-vector-store loading, and clean temporary PDF/index artifacts after ingestion. Embedding/reranking resources may be cached process-wide; private document index, chat, and agent state must not be shared between visitors.
+- Limits: 3 PDFs, 5 MB each, 50 pages total, 10 query submissions/session. Clearing chat or processing new PDFs must not reset the allowance. Refreshing/new session may reset it, so provider/system quotas remain important.
+- Public Monitoring uses only session metadata; it must not fall back to local JSONL, even when the session is empty. Monitoring metadata should exclude question/answer/document text. The app itself retains chat/document state during the session and may send context to Gemini.
+- Inline citation stripping occurs only at the UI renderer. Preserve raw answers for validation and conversation; genuine guardrail warnings stay visible.
+- Final parser fix and upload display correction were implemented before checkpoint. Verify against actual pinned Streamlit version and public-mode behaviour if changing the uploader.
+- Local mode intentionally retains the saved-vector-store feature and its original upload behavior. Public demo is not a production multi-tenant security guarantee.
+
+**Recent commits:** `5199b2b2` CPU dependencies and theme; `6be24659` public mode, demo docs, session isolation and usage limits; `e00c58a1` final hardening, citation validation and UI. The owner reported deployment success on Streamlit Community Cloud at the listed URL. The application runs from the upgrade branch, not from the old main deployment.
+
+## 8. Environment and operations
+
+Local app/test virtual environment: Python 3.12.7, `testenv`. RAGAS: separate `evalenv`, pinned requirements. Windows PowerShell:
+
 ```powershell
-pip install -r requirements.txt
-```
-> **Note:** `requirements.txt` is currently encoded as **UTF-16LE with BOM** (`\xff\xfe`). This works with `pip` on Windows, but may require conversion to UTF-8 for Linux/Docker environments or certain CI tools.
-
-### Required Environment Variables
-Create a `.env` file in the project root (or configure Streamlit Secrets `.streamlit/secrets.toml` for cloud deployment):
-```env
-GOOGLE_API_KEY=your_google_gemini_api_key_here
+.\testenv\Scripts\Activate.ps1
+$env:PUBLIC_DEMO_MODE = "false"
+$env:GUARDRAILS_ENABLED = "false"
+$env:QUERY_LOG_ENABLED = "false"
+python -m pytest -q
 ```
 
-### Running the Application Locally
+For public-mode smoke testing, stop Streamlit and set flags in the **same terminal**:
+
 ```powershell
-.\testenv\Scripts\streamlit.exe run app.py
+$env:PUBLIC_DEMO_MODE = "true"
+$env:GUARDRAILS_ENABLED = "true"
+$env:QUERY_LOG_ENABLED = "false"
+streamlit run app.py
 ```
-(Or `streamlit run app.py` when `testenv` is activated.)
 
-### Platform-Specific Requirements
-- Developed on **Windows** (`testenv\Scripts\...`, PowerShell-generated `requirements.txt`).
-- Uses `faiss-cpu` and `torch==2.12.0` (CPU inference for `all-MiniLM-L6-v2`).
-- First run requires internet access to download `sentence-transformers/all-MiniLM-L6-v2` from Hugging Face Hub (if not cached) and to call the Google Gemini API.
+The variables are process-scoped. Starting a new terminal without them can return the app to local mode. Do not expose local monitoring on a public deployment.
 
----
+Cloud configuration (Streamlit Advanced settings, Python 3.12, entrypoint `app.py`, branch `agentic-rag-upgrade`):
 
-## 8. Current Features and Implementation Status
+```toml
+GOOGLE_API_KEY = "YOUR_SECRET_KEY"
+PUBLIC_DEMO_MODE = "true"
+GUARDRAILS_ENABLED = "true"
+QUERY_LOG_ENABLED = "false"
+LLM_MODEL = "gemini-2.5-flash"
+```
 
-| Feature | Status | Details |
-| :--- | :--- | :--- |
-| Multi-PDF upload & text extraction | **Fully implemented** | `app.py` + `utils/pdf_loader.py` |
-| Text chunking (`1000` / `200`) | **Fully implemented** | `utils/text_splitter.py` |
-| Sentence-Transformers embedding (`all-MiniLM-L6-v2`) | **Fully implemented** | `utils/embeddings.py` |
-| FAISS `IndexFlatL2` indexing & local persistence | **Fully implemented** | `utils/vector_store.py` |
-| Load saved vector store from disk | **Fully implemented** | Sidebar button in `app.py` + `RAGPipeline.load_vectorstore()` |
-| Top-k semantic retrieval & Gemini 2.5 Flash QA | **Fully implemented** | `utils/retriever.py`, `utils/prompts.py`, `utils/llm.py`, `utils/rag_pipeline.py` |
-| Gemini quota exhaustion (`RESOURCE_EXHAUSTED`) fallback | **Fully implemented** | Returns top-1 retrieved chunk on quota error (`utils/rag_pipeline.py`) |
-| Chat UI & source chunk previews | **Fully implemented** | `app.py` (500-char preview per chunk) |
-| Source citations (document name & page numbers) | **Partially implemented** | Displays raw chunk text only; filename and page numbers are not tracked |
-| Conversational memory | **Partially implemented** | Stored in `st.session_state.messages` for UI display only; not sent to LLM |
-| Hybrid search (BM25 + Vector), Reranking, Agentic RAG | **Not implemented** | Listed in `README.md` Future Improvements only |
-| Evaluation (RAGAS / Retrieval metrics), Guardrails, Tracing | **Not implemented** | `langgraph` & `langsmith` are in `requirements.txt` but unused |
-| Automated tests (Pytest), FastAPI backend, Docker | **Not implemented** | No test suite, API server, or RAG Dockerfile exists |
-| Live runtime / Streamlit Cloud deployment | **Unverified** | `st.secrets` support exists in `utils/llm.py`, but no live deployment is verifiable |
+Use cloud secrets rather than source files. Local `.env` and `.streamlit/secrets.toml` must remain ignored. Verify old/public deployments do not expose local content. Cold model downloads, CPU reranking and provider latency can slow first use. No dependency upgrades solely to silence deprecation warnings.
 
----
+## 9. Final closure checklist (ordered, no new features)
 
-## 9. Testing and Evaluation
+1. Confirm cloud public mode: query allowance appears, shared vector store loading hidden, sample or uploaded PDF works, sources/trace remain accessible.
+2. Confirm cloud session separation with fresh incognito window: 10/10 allowance, no previous chat/documents/monitoring records, original session remains intact. Use no extra provider calls if possible; do not rerun evaluation.
+3. Review and replace README and handover. Optionally add actual screenshots after approval; avoid committing private content. Check relative documentation links and available report files.
+4. Confirm changes against frozen baseline/benchmark; check tracked secrets and data paths without printing secret values. Remove only the known untracked patch scripts after explicit owner approval.
+5. Commit docs on `agentic-rag-upgrade` and push. Proposed commit: `docs: finalize project documentation and deployment handover`.
+6. With owner approval, review branch diff and merge into `main`. Preserve tags and backup. Keep the deployed upgrade branch while the Streamlit app references it; do not delete it. If changing the live app to main, plan URL and secrets preservation with owner.
+7. Retire the old Streamlit app once the new deployment is verified and portfolio links are updated. Keep the new URL as the public demo.
+8. Update portfolio/resume with observed technical and evaluation results, including n and caveats.
 
-- **Existing Tests & Validation Methods:** None. There are no unit tests, integration tests, or test directories in the repository.
-- **Evaluation Metrics & Results:** None. Neither retrieval quality (Precision@K, Recall@K, MRR) nor generation quality (faithfulness, answer relevance, groundedness) is currently measured.
-- **Error Handling Mechanisms:**
-  - `utils/pdf_loader.py`: `try/except` catches PDF read errors, prints to stdout, and returns `None`.
-  - `utils/llm.py`: `try/except` around `st.secrets.get(...)` falls back to `os.getenv("GOOGLE_API_KEY")`.
-  - `utils/rag_pipeline.py`: Checks `if self.index is None`; wraps `self.llm.invoke(prompt)` in `try/except` with special handling for `"RESOURCE_EXHAUSTED"`.
-- **Known Failure Scenarios (Observed in Code):**
-  1. **Corrupted/Unreadable PDF:** `extract_text_from_pdf` returns `None`, which is passed directly to `split_text(None)` in `process_pdfs`, raising a `TypeError` in `RecursiveCharacterTextSplitter.split_text`.
-  2. **Empty PDF / Image-Only Scanned PDF:** `all_chunks` becomes empty `[]`; `self.embedding_model.encode([])` produces a 1D or empty array, causing `embeddings.shape[1]` in `create_faiss_index` to raise `IndexError`.
-  3. **Small Corpus (`len(chunks) < top_k`):** `faiss` returns `-1` for missing neighbor indices when `ntotal < 5`; `chunks[-1]` silently returns the last chunk repeatedly or fails if `chunks` is empty.
-  4. **Missing Vector Store Files:** Clicking "Load Saved Vector DB" when `chunks.pkl` is missing (while `faiss_index.bin` exists) will raise `FileNotFoundError`.
-  5. **Missing API Key:** `load_llm()` does not validate `api_key is not None`, deferring failure until `self.llm.invoke()`.
+Out of scope: new datasets, benchmark tuning, new judge/model experiments, FastAPI/Docker services, advanced security/PII systems, cloud infrastructure, production-grade authentication or rate limiting, further redesign. These were deliberately skipped to keep the portfolio project small.
 
----
+### Final reporting / interview framing
 
-## 10. Known Issues and Technical Limitations
+Explain why RAG quality needs both retrieval and answer metrics, how RRF and a cross-encoder affect ranking, what an agent adds and costs, why paired comparisons were used, and why a small sample means higher observed scores do not establish statistical superiority. Explain refusal trade-offs, judge bias, heuristic guardrails, cost/latency coverage, and how the demo isolates session state. Emphasize the data science evaluation workflow rather than calling this an enterprise AI platform.
 
-### Confirmed Issues (Directly Supported by Code)
-- **Architectural & State Limitations:**
-  - **No Conversational Context:** Each question is answered in isolation; follow-up questions like "What about the second point?" fail because `st.session_state.messages` is never passed to `RAGPipeline.answer_question()`.
-  - **Global Overwrite of Vector Store:** Every call to `process_pdfs()` overwrites `vectorstore/faiss_index.bin` and `vectorstore/chunks.pkl`, preventing multi-user isolation or incremental document addition.
-  - **No Document/Page Metadata:** `chunks` is a flat `list[str]`. Source attribution cannot identify which PDF file or page number a chunk came from.
-- **Performance Bottlenecks:**
-  - **Repeated Model Loading:** `RAGPipeline()` is re-instantiated on every "Process PDFs" or "Load Saved Vector DB" click, reloading `SentenceTransformer` and `ChatGoogleGenerativeAI` from scratch without `@st.cache_resource`.
-  - **Temporary File Leak:** `app.py` creates temp files with `tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")` and never deletes them after `process_pdfs()` completes.
-- **Security Vulnerabilities:**
-  - **`pickle.load` Deserialization Risk:** `utils/vector_store.py` uses `pickle.load()` on `chunks.pkl`, which allows arbitrary code execution if the file is tampered with.
-  - **No Prompt Injection / Guardrails:** User queries and untrusted PDF text are interpolated directly into an f-string prompt (`utils/prompts.py`) with no input sanitization, output validation, or PII/safety filtering.
-- **Maintainability & Packaging:**
-  - **`requirements.txt` Encoding:** Saved as UTF-16LE with BOM, which Git marks as binary and non-Windows tools may fail to parse.
-  - **Unrelated Submodule:** `Insurance-Premium-Prediction/` is committed as a nested git repo in the project root, unrelated to the RAG system.
-  - **No Tests, Type Hints, or Logging:** Uses `print()` in `pdf_loader.py`, no `logging` module, minimal docstrings, and zero automated tests.
-
-### Potential Risks
-- **Hallucination Risk:** Relies solely on prompt instruction (`temperature=0`) to stay grounded; no post-generation faithfulness check or citation verification exists.
-- **Scalability Limits:** `faiss.IndexFlatL2` performs brute-force exact search and `chunks.pkl` loads all text into memory, which will degrade in latency and RAM on large document collections.
-- **API Key / Quota Exposure:** Single shared `GOOGLE_API_KEY` with free-tier rate limits (`RESOURCE_EXHAUSTED` already anticipated in code).
-
----
-
-## 11. Git and Deployment Status
-
-- **Current Branch:** `main` (ahead of `origin/main` by 1 commit).
-- **Remote URL:** `https://github.com/thirukumaran-ml/Multi-Document-RAG-System.git`
-- **Working Tree Status:** Clean (`nothing to commit, working tree clean`).
-- **Latest Commits:**
-  - `e3a95f95` (2026-06-08): `Initial deployment` — added `Insurance-Premium-Prediction` (nested gitlink).
-  - `10387289` (2026-05-31): `Initial commit - Multi-Document Question Answering using RAG` — added core RAG files (`app.py`, `README.md`, `requirements.txt`, `.gitignore`, `utils/*`).
-- **Existing Deployment Configuration:**
-  - No `Dockerfile`, `docker-compose.yml`, CI/CD workflow, or cloud manifest exists for the RAG application.
-  - `utils/llm.py` includes `st.secrets.get("GOOGLE_API_KEY", ...)` indicating intent to support Streamlit Community Cloud.
-  - `Insurance-Premium-Prediction/Dockerfile` is for an unrelated Hugging Face Spaces template and should not be confused with the RAG app.
-- **Current Deployment Status:** Unverified / local only.
-
----
-
-## 12. Future Upgrade Readiness
-
-| Planned Enhancement | Current Status | Reusable Components | Components to Modify | New Components Required | Compatibility Issues / Notes |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Advanced RAG** | Not implemented | `RAGPipeline`, `utils/*` | `utils/rag_pipeline.py`, `utils/text_splitter.py` | Metadata schema (`Document` objects with `source`, `page`), parent-child/semantic chunkers | Current `list[str]` chunks lack metadata; must migrate to `langchain_core.documents.Document` or Pydantic models |
-| **Hybrid Retrieval (Semantic + BM25)** | Not implemented | `utils/retriever.py`, `utils/vector_store.py` | `utils/retriever.py`, `utils/vector_store.py` | BM25 index builder/loader (e.g., `rank_bm25`) persisted alongside FAISS | Need `rank-bm25` package; `chunks.pkl` must stay synchronized with both FAISS and BM25 indices |
-| **Reciprocal Rank Fusion (RRF)** | Not implemented | `retrieve_relevant_chunks` | `utils/retriever.py` | RRF scoring/merging function | Requires returning ranked chunk IDs/scores rather than plain strings |
-| **Cross-Encoder Reranking** | Not implemented | `sentence-transformers` library | `utils/retriever.py`, `utils/rag_pipeline.py` | Cross-Encoder loader (e.g., `CrossEncoder`) & rerank step | Increases CPU latency; model download/caching needed |
-| **LangGraph Agentic Workflows** | Installed (`langgraph==1.2.2`), unused | `utils/llm.py`, `utils/retriever.py`, `utils/prompts.py` | `utils/rag_pipeline.py` | Graph state (`TypedDict`/`BaseModel`), nodes, conditional edges | Clean fit; `langgraph` and `langchain-core==1.4.0` are already compatible in `requirements.txt` |
-| **Query Classification & Rewriting** | Not implemented | `ChatGoogleGenerativeAI` (`utils/llm.py`) | `utils/prompts.py`, `utils/rag_pipeline.py` | Query router/rewriter node + prompts | Adds extra LLM call(s) per query (latency & quota impact) |
-| **Self-Correcting Retrieval** | Not implemented | `utils/retriever.py`, `utils/llm.py` | `utils/rag_pipeline.py` | Relevance grader node + fallback/web-search or rewrite loop | Requires LangGraph cyclic edges and max-retry guard |
-| **RAGAS Evaluation** | Not implemented | `RAGPipeline.answer_question` | `utils/rag_pipeline.py` (expose contexts cleanly) | Eval dataset, RAGAS runner script | `ragas` not in `requirements.txt`; note Gemini API rate limits during batch evals |
-| **Retrieval Metrics (P@K, R@K, MRR)** | Not implemented | `utils/retriever.py` | `utils/retriever.py` (return chunk IDs/metadata) | Ground-truth Q&A-to-chunk mapping + metric calculator | Current string-only chunks make exact ID matching brittle |
-| **Hallucination Detection & Mitigation** | Prompt-only (`temperature=0`) | `utils/prompts.py` | `utils/rag_pipeline.py`, `utils/prompts.py` | Groundedness/faithfulness grader node | Adds 1+ LLM/NLI check per response |
-| **Prompt Injection Mitigation** | Not implemented | None | `utils/prompts.py`, `utils/pdf_loader.py` | Input sanitizer, delimiter hardening, classifier | Untrusted PDFs can inject instructions into `context` |
-| **LLM Input & Output Guardrails** | Not implemented | `utils/rag_pipeline.py` | `utils/rag_pipeline.py` | Input/output guardrail middleware (PII, toxicity, topic) | Must handle blocked responses gracefully in UI/API |
-| **Pydantic Structured Outputs** | Installed (`pydantic==2.13.4`), unused | `utils/llm.py` | `utils/rag_pipeline.py`, `utils/prompts.py` | Pydantic schemas (`AnswerResponse`, `Citation`, `Grade`) | Use `llm.with_structured_output(...)` with `langchain-google-genai==4.2.4` |
-| **LangSmith Tracing & Observability** | Installed (`langsmith==0.8.6`), unused | `ChatGoogleGenerativeAI` | `.env`, `utils/rag_pipeline.py` | `LANGCHAIN_TRACING_V2`, `LANGCHAIN_API_KEY`, `@traceable` | SentenceTransformer/FAISS steps need `@traceable` to appear in traces |
-| **Latency, Token & Cost Monitoring** | Not implemented | `response.usage_metadata` (if returned) | `utils/rag_pipeline.py`, `app.py` | Timing decorators, token/cost logger | Requires capturing `response_metadata`/`usage_metadata` from Gemini |
-| **FastAPI Backend** | `starlette`/`uvicorn` installed; `fastapi` missing | All `utils/*` modules | Decouple `st.secrets` in `utils/llm.py`; `app.py` to call API | `fastapi` dependency, API router (`POST /ingest`, `POST /query`) | `utils/llm.py` currently imports `streamlit` inside `load_llm()` |
-| **Docker Containerization** | Not implemented for RAG app | `requirements.txt` (after UTF-8 fix) | Convert `requirements.txt` to UTF-8 | `Dockerfile`, `.dockerignore`, `docker-compose.yml` | Large image size due to `torch==2.12.0`; UTF-16LE `requirements.txt` will break Linux `pip` |
-| **Automated Testing (Pytest)** | Not implemented | `utils/*` modular functions | `utils/pdf_loader.py`, `utils/rag_pipeline.py` (DI for LLM/embedder) | `pytest` dependency, `tests/` suite with mocked LLM | `RAGPipeline.__init__` eagerly loads heavy models; needs dependency injection for fast unit tests |
-| **Statistical Comparison (Baseline vs Agentic)** | Not implemented | Current `RAGPipeline` as baseline | Preserve baseline interface | Benchmark harness, paired statistical tests (`scipy==1.17.1` installed) | `scipy` is already installed; keep current `RAGPipeline` intact as the control baseline |
-
----
-
-## 13. Developer Handover Summary
-
-- **What Has Been Completed:** A clean, modular baseline RAG prototype (`app.py` + `utils/*`) supporting multi-PDF upload, `pypdf` extraction, `RecursiveCharacterTextSplitter` chunking (`1000`/`200`), `all-MiniLM-L6-v2` embeddings (`384d`), `FAISS IndexFlatL2` persistence, and `gemini-2.5-flash` Q&A.
-- **What Currently Works:** Local Streamlit UI, PDF ingestion and vector store creation/reloading (69 chunks verified in `vectorstore/`), semantic retrieval (`top_k=5`), and single-turn Q&A with basic Gemini quota fallback.
-- **What Remains Incomplete:** Document/page metadata tracking, conversational memory, hybrid search/reranking, LangGraph agentic orchestration, guardrails, RAGAS/retrieval evaluation, LangSmith tracing, FastAPI backend, Dockerization, and Pytest coverage.
-- **Important Architectural Decisions:**
-  - Business logic is separated from `app.py` into `utils/`, making it straightforward to wrap in FastAPI or LangGraph—except for `st.secrets` in `utils/llm.py` and eager model loading in `RAGPipeline.__init__()`.
-  - `langgraph`, `langsmith`, `pydantic`, `scipy`, `starlette`, and `uvicorn` are already pinned in `requirements.txt`.
-- **Recommended Starting Point:**
-  1. Convert `requirements.txt` from UTF-16LE to UTF-8 and clean up/remove the unrelated `Insurance-Premium-Prediction/` submodule if not needed.
-  2. Refactor `RAGPipeline` to accept injected dependencies (for testability) and store structured `Document` metadata (filename, page number, chunk ID) alongside FAISS/BM25 indices.
-  3. Add a `tests/` directory with `pytest` and preserve the current `RAGPipeline` as the baseline for future statistical comparison against the Agentic RAG pipeline.
-- **Files to Inspect First:**
-  1. [app.py](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/app.py) — UI flow and session state.
-  2. [utils/rag_pipeline.py](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/utils/rag_pipeline.py) — Core orchestration and error handling.
-  3. [utils/llm.py](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/utils/llm.py) — Gemini configuration and secret loading.
-  4. [utils/vector_store.py](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/utils/vector_store.py) and [utils/retriever.py](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/utils/retriever.py) — Indexing and search mechanics.
-  5. [requirements.txt](file:///c:/Projects/PDF%20Question%20Answering%20System%20%28RAG%29/requirements.txt) — Exact pinned environment.
+**Next action:** Owner reviews and applies the updated documentation, confirms the cloud session checks, and pastes the Git status before committing. No repository edits or deployment changes have been performed by the documentation assistant.

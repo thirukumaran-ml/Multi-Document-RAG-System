@@ -1,6 +1,7 @@
 # Virtual Environment
 
 testenv/
+evalenv/
 venv/
 
 # Environment Variables
@@ -10,6 +11,15 @@ venv/
 # Vector Database
 
 vectorstore/
+vectorstore_baseline/
+vectorstore_eval_*/
+
+# Evaluation corpus and outputs (keep baseline_report.md)
+evaluation/corpus/
+evaluation/results/*
+!evaluation/results/baseline_report.md
+evaluation/benchmark_draft.json
+evaluation/review.md
 
 # Python Cache
 
@@ -22,6 +32,9 @@ vectorstore/
 
 # Streamlit Secrets
 
-.streamlit/
+.streamlit/*
+!.streamlit/config.toml
 
 data/
+
+logs/

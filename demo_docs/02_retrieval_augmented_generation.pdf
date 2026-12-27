@@ -1,0 +1,105 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Length 1091 >>
+stream
+BT
+/F2 14 Tf
+54 740 Td
+(Retrieval-Augmented Generation \\(Portfolio Demo Document\\)) Tj
+/F1 10.5 Tf
+0 -24 Td
+(Demonstration Material - Prepared for Agentic RAG Portfolio Showcase) Tj
+0 -15 Td
+0 -10 Td
+(1. Why Retrieval-Augmented Generation \\(RAG\\)?) Tj
+0 -15 Td
+(Large language models \\(LLMs\\) store parametric knowledge from pretraining, which can be) Tj
+0 -15 Td
+(outdated, incomplete, or prone to hallucination on private documents. RAG grounds model) Tj
+0 -15 Td
+(answers in external documents by retrieving relevant text passages at query time and) Tj
+0 -15 Td
+(supplying them as context with source citations.) Tj
+0 -15 Td
+0 -10 Td
+(2. Hybrid Retrieval: Dense Vectors and BM25) Tj
+0 -15 Td
+(Dense retrieval encodes chunks and queries into semantic embeddings and searches them) Tj
+0 -15 Td
+(with FAISS using L2 or cosine similarity, capturing paraphrases and conceptual matches.) Tj
+0 -15 Td
+(Sparse lexical retrieval with BM25 scores exact term overlap and inverse document) Tj
+0 -15 Td
+(frequency, excelling on acronyms, identifiers, and rare technical keywords.) Tj
+0 -15 Td
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 955 >>
+stream
+BT
+/F2 14 Tf
+54 740 Td
+(Retrieval-Augmented Generation - Fusion, Reranking & Agents) Tj
+/F1 10.5 Tf
+0 -24 Td
+(Demonstration Material - Page 2) Tj
+0 -15 Td
+0 -10 Td
+(3. Reciprocal Rank Fusion and Cross-Encoder Reranking) Tj
+0 -15 Td
+(Reciprocal Rank Fusion \\(RRF\\) combines ranked lists from dense and BM25 retrievers using) Tj
+0 -15 Td
+(the formula score = sum\\(1 / \\(k + rank\\)\\), typically with k = 60, without requiring score) Tj
+0 -15 Td
+(normalization. A cross-encoder reranker then jointly encodes each \\(query, chunk\\) pair to) Tj
+0 -15 Td
+(produce fine-grained relevance scores for the top candidate passages.) Tj
+0 -15 Td
+0 -10 Td
+(4. Agentic RAG Workflows) Tj
+0 -15 Td
+(Unlike single-pass standard RAG, an agentic RAG workflow routes queries, grades) Tj
+0 -15 Td
+(retrieved evidence for sufficiency, rewrites underperforming queries, and abstains when) Tj
+0 -15 Td
+(the document corpus lacks reliable supporting evidence.) Tj
+0 -15 Td
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000191 00000 n 
+0000000266 00000 n 
+0000001409 00000 n 
+0000001545 00000 n 
+0000002551 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+2687
+%%EOF

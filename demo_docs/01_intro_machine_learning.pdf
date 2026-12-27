@@ -1,0 +1,109 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Length 1178 >>
+stream
+BT
+/F2 14 Tf
+54 740 Td
+(Introduction to Machine Learning \\(Portfolio Demo Document\\)) Tj
+/F1 10.5 Tf
+0 -24 Td
+(Demonstration Material - Prepared for Agentic RAG Portfolio Showcase) Tj
+0 -15 Td
+0 -10 Td
+(1. Core Paradigms) Tj
+0 -15 Td
+(Machine learning systems learn patterns from historical data rather than relying on) Tj
+0 -15 Td
+(explicitly programmed rules. Supervised learning trains models on labeled input-output) Tj
+0 -15 Td
+(pairs for tasks such as classification and regression. Unsupervised learning discovers) Tj
+0 -15 Td
+(hidden structure in unlabeled data through clustering and dimensionality reduction.) Tj
+0 -15 Td
+0 -10 Td
+(2. Data Splitting and Generalization) Tj
+0 -15 Td
+(To measure how well a model generalizes to unseen inputs, datasets are partitioned into) Tj
+0 -15 Td
+(training, validation, and held-out test splits. The training set fits model parameters,) Tj
+0 -15 Td
+(the validation set guides hyperparameter tuning, and the test set provides an unbiased) Tj
+0 -15 Td
+(final estimate of performance. Data leakage occurs when information from validation or) Tj
+0 -15 Td
+(test splits influences training, inflating apparent accuracy.) Tj
+0 -15 Td
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 1091 >>
+stream
+BT
+/F2 14 Tf
+54 740 Td
+(Introduction to Machine Learning - Bias, Variance & Regularization) Tj
+/F1 10.5 Tf
+0 -24 Td
+(Demonstration Material - Page 2) Tj
+0 -15 Td
+0 -10 Td
+(3. The Bias-Variance Tradeoff) Tj
+0 -15 Td
+(High-bias models make strong simplifying assumptions and underfit training data, missing) Tj
+0 -15 Td
+(relevant relationships. High-variance models are overly sensitive to noise in the training) Tj
+0 -15 Td
+(sample and overfit, performing well on training data but poorly on new examples.) Tj
+0 -15 Td
+(Effective model selection balances bias and variance to minimize expected test error.) Tj
+0 -15 Td
+0 -10 Td
+(4. Regularization and Feature Scaling) Tj
+0 -15 Td
+(Regularization techniques such as L1 \\(Lasso\\) and L2 \\(Ridge\\) penalize large parameter) Tj
+0 -15 Td
+(weights to discourage overfitting. Early stopping halts iterative optimization when) Tj
+0 -15 Td
+(validation loss stops improving. Feature scaling, including standardization and min-max) Tj
+0 -15 Td
+(normalization, ensures distance-based algorithms and gradient descent converge reliably.) Tj
+0 -15 Td
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000191 00000 n 
+0000000266 00000 n 
+0000001496 00000 n 
+0000001632 00000 n 
+0000002775 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+2911
+%%EOF

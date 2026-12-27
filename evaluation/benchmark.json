@@ -1,0 +1,524 @@
+{
+  "corpus": [
+    {
+      "filename": "Sample.pdf",
+      "path": "data/Sample.pdf",
+      "sha256": "ab507baaf306e59052640f6f30763897c70f31ffb85453204065b4e5551d8d2c"
+    },
+    {
+      "filename": "UNIT 2.pdf",
+      "path": "evaluation/corpus/UNIT 2.pdf",
+      "sha256": "e1b1b5022818f4b67a9d039309c93f7376c626e1ff78c76ce883b82d09912869"
+    },
+    {
+      "filename": "Unit III- DR and KMeans.pdf",
+      "path": "evaluation/corpus/Unit III- DR and KMeans.pdf",
+      "sha256": "d8bec23b181a775d26e3c400329a94b29b5cb1ced37d7f23857aa66ea84d436e"
+    }
+  ],
+  "items": [
+    {
+      "id": "q001",
+      "question": "What is an example of Artificial Intelligence that understands voice and interprets intent?",
+      "category": "single_doc",
+      "reference_answer": "Siri / Google Assistant / Alexa",
+      "gold_evidence": [
+        {
+          "filename": "Sample.pdf",
+          "page": 1,
+          "snippet": "Example: Siri / Google Assistant / Alexa \nWhen you say “Hey Siri, set an alarm for 6 AM”, the assistant: \n• Understands your voice \n• Interprets your intent \n• Performs the action"
+        }
+      ],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q002",
+      "question": "What feedback mechanism does reinforcement learning use to improve performance?",
+      "category": "single_doc",
+      "reference_answer": "It uses rewards, which are positive for good actions and negative for bad actions, based on interacting with the environment.",
+      "gold_evidence": [
+        {
+          "filename": "Sample.pdf",
+          "page": 6,
+          "snippet": "It is a feedback-based learning model that takes feedback signals after each state or action \nby interacting with the environment. This feedback works as a reward (positive for each good \naction and negative for each bad action), and the agent's goal is to maximize the positive rewards \nto improve their performance."
+        },
+        {
+          "filename": "Sample.pdf",
+          "page": 32,
+          "snippet": "It is a feedback-based learning model that takes feedback signals after each state or action \nby interacting with the environment. This feedback works as a reward (positive for each \ngood action and negative for each bad action), and the agent's goal is to maximize the positive \nrewards to improve their performance."
+        }
+      ],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q003",
+      "question": "Who introduced Deep Belief Networks in the year 2006, marking the rebirth of deep learning?",
+      "category": "single_doc",
+      "reference_answer": "Geoffrey Hinton",
+      "gold_evidence": [
+        {
+          "filename": "Sample.pdf",
+          "page": 11,
+          "snippet": "2006 – Geoffrey Hinton Introduces Deep Belief Networks \n• Marked the rebirth of deep learning."
+        }
+      ],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q004",
+      "question": "Which Tesla system uses machine learning for lane detection and emergency braking?",
+      "category": "single_doc",
+      "reference_answer": "Autopilot system",
+      "gold_evidence": [
+        {
+          "filename": "Sample.pdf",
+          "page": 16,
+          "snippet": "Tesla’s Autopilot system uses ML for lane detection, emergency braking, and autopark."
+        }
+      ],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q008",
+      "question": "What is the primary purpose of text encoding in Natural Language Processing?",
+      "category": "single_doc",
+      "reference_answer": "To transform textual information into numerical form before it can be processed by machine learning and deep learning algorithms.",
+      "gold_evidence": [
+        {
+          "filename": "UNIT 2.pdf",
+          "page": 1,
+          "snippet": "Machine learning and deep learning algorithms \noperate on numerical values, not words or sentences. Therefore, textual \ninformation must be transformed into numerical form before it can be \nprocessed. This transformation process is known as text encoding or \ntext representation."
+        }
+      ],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q009",
+      "question": "What is the main problem associated with Label Encoding in NLP?",
+      "category": "single_doc",
+      "reference_answer": "The ordinal issue, which makes the computer think there is an order or mathematical rank among categories.",
+      "gold_evidence": [
+        {
+          "filename": "UNIT 2.pdf",
+          "page": 3,
+          "snippet": "The Main Problem (The \"Ordinal\" Issue) \nThe biggest catch with Label Encoding is that it makes the computer think there \nis an order or rank. \nSince 2 > 0 a machine learning model might think an Orange (2) is \"better\" or \n\"heavier\" than an Apple (0), or that the average of an Apple and Orange is a \nBanana. In reality, these are just names with no mathematical relationship."
+        }
+      ],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q010",
+      "question": "In One-Hot Encoding, what is the length of the binary vector equal to?",
+      "category": "single_doc",
+      "reference_answer": "The total number of unique categories or vocabulary size.",
+      "gold_evidence": [
+        {
+          "filename": "UNIT 2.pdf",
+          "page": 4,
+          "snippet": "The length of the vector is equal to the \ntotal number of unique categories (vocabulary size)."
+        }
+      ],
+      "split": "test",
+      "status": "approved"
+    },
+    {
+      "id": "q011",
+      "question": "What are the three disadvantages of One-Hot Encoding mentioned in the text?",
+      "category": "single_doc",
+      "reference_answer": "Sparsity, No Semantic Meaning, and Dimensionality Explosion.",
+      "gold_evidence": [
+        {
+          "filename": "UNIT 2.pdf",
+          "page": 5,
+          "snippet": "1. Sparsity: In a real-world vocabulary of 50,000 words, each word \nis a vector of 50,000 elements where 49,999 are zeros. This \nwastes a massive amount of memory. \n2. No Semantic Meaning: In OHE, every word is equidistant from \nevery other word. Mathematically, the dot product between any \ntwo OHE vectors is 0. This means the model cannot tell that \n\"Run\" and \"Jog\" are related. \n3. Dimensionality Explosion: As the vocabulary grows, the size of \nthe input layer for the neural network grows, leading to the \"Curse \nof Dimensionality.\""
+        }
+      ],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q012",
+      "question": "In the two-document Bag of Words example, which vocabulary word has the highest count in both documents, and what is that count?",
+      "category": "single_doc",
+      "reference_answer": "The word \"the\" occurs twice in each document.",
+      "gold_evidence": [
+        {
+          "filename": "UNIT 2.pdf",
+          "page": 6,
+          "snippet": "Suppose we have two documents: \n• Doc 1: \"The cat sat on the mat.\" \n• Doc 2: \"The dog sat on the rug.\" \nStep 1: Unique V ocabulary \n{the, cat, sat, on, mat, dog, rug} (Total size = 7)"
+        },
+        {
+          "filename": "UNIT 2.pdf",
+          "page": 7,
+          "snippet": "Document the cat sat on mat dog rug \nDoc 1 2 1 1 1 1 0 0 \nDoc 2 2 0 1 1 0 1 1"
+        }
+      ],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q013",
+      "question": "In the news-article example, which term does TF-IDF give a high weight to when it frequently appears in just one article, and why?",
+      "category": "single_doc",
+      "reference_answer": "\"Mars\", because it occurs frequently in one news article but nowhere else, making it distinctive and a key topic.",
+      "gold_evidence": [
+        {
+          "filename": "UNIT 2.pdf",
+          "page": 10,
+          "snippet": "• Identifies Signature Words: It highlights words that are unique \nto a specific document. For example, in a set of news articles, if \nthe word \"Mars\" appears frequently in one article but nowhere \nelse, TF-IDF gives it a high weight, identifying it as a key topic."
+        }
+      ],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q014",
+      "question": "In the three-document TF-IDF example, which documents contain the word \"cat\", and what is its document frequency?",
+      "category": "single_doc",
+      "reference_answer": "Documents 1 and 3; its document frequency is 2.",
+      "gold_evidence": [
+        {
+          "filename": "UNIT 2.pdf",
+          "page": 9,
+          "snippet": "Imagine we have a corpus of 3 documents: \n• Doc 1: \"The cat eats fish.\" \n• Doc 2: \"The dog eats meat.\" \n• Doc 3: \"The cat hates meat.\""
+        }
+      ],
+      "split": "test",
+      "status": "approved"
+    },
+    {
+      "id": "q015",
+      "question": "In the house-price example in the dimensionality reduction notes, which three initial features and which two additional features are named?",
+      "category": "single_doc",
+      "reference_answer": "Initial features: bedrooms, square footage and location. Additional features: room condition and flooring type.",
+      "gold_evidence": [
+        {
+          "filename": "Unit III- DR and KMeans.pdf",
+          "page": 1,
+          "snippet": "For example, when you are building a model to predict house prices with features like bedrooms, \nsquare footage and location. If you add to o many features such as room condition or flooring \ntype, the dataset becomes large and complex."
+        }
+      ],
+      "split": "test",
+      "status": "approved"
+    },
+    {
+      "id": "q016",
+      "question": "In the wrapper methods example, what accuracy was achieved with study hours alone?",
+      "category": "single_doc",
+      "reference_answer": "70% accuracy",
+      "gold_evidence": [
+        {
+          "filename": "Unit III- DR and KMeans.pdf",
+          "page": 4,
+          "snippet": "• Study hours → 70% accuracy"
+        }
+      ],
+      "split": "test",
+      "status": "approved"
+    },
+    {
+      "id": "q017",
+      "question": "In the PCA illustration with diagonally arranged points, which direction is PC1 and which direction is PC2?",
+      "category": "single_doc",
+      "reference_answer": "PC1 is the diagonal direction of greatest spread; PC2 is perpendicular to it.",
+      "gold_evidence": [
+        {
+          "filename": "Unit III- DR and KMeans.pdf",
+          "page": 7,
+          "snippet": "Instead of measuring in X direction and Y direction, \nPCA rotates the axis along the diagonal. \nThat diagonal line = Principal Component 1 (PC1) \n \nThe longest spread direction = PC1 \nSecond direction (perpendicular) = PC2"
+        }
+      ],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q019",
+      "question": "Which real-world use case of dimensionality reduction helps classify samples like leukemia by identifying key features?",
+      "category": "single_doc",
+      "reference_answer": "Gene Expression Analysis",
+      "gold_evidence": [
+        {
+          "filename": "Unit III- DR and KMeans.pdf",
+          "page": 10,
+          "snippet": "3. Gene Expression Analysis: Dimensionality reduction accelerates gene expression \nanalysis help to classify samples like leukemia by identifying key features, improve \nboth speed and accuracy."
+        }
+      ],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q020",
+      "question": "According to the clustering comparison table, name the centroid-based algorithms and give the three characteristics listed for that approach.",
+      "category": "single_doc",
+      "reference_answer": "K-Means and K-Medoids. A predefined number of clusters is required; it works best for spherical clusters and is sensitive to outliers.",
+      "gold_evidence": [
+        {
+          "filename": "Unit III- DR and KMeans.pdf",
+          "page": 13,
+          "snippet": "Centroid-Based \n(Partitioning) \nData points are grouped based on their distance from a central point \ncalled a centroid. Each cluster is represented by the mean (or \nmedoid) of its members. The algorithm iteratively assigns points to \nthe nearest centroid and updates the centroid until convergence. \nK-Means, K-\nMedoids \nRequires predefined number of \nclusters, works best for spherical \nclusters, sensitive to outliers."
+        }
+      ],
+      "split": "test",
+      "status": "approved"
+    },
+    {
+      "id": "q021",
+      "question": "In the K-means worked example, which points are assigned to Cluster 1 when the three current centroids are (3, 9.5), (6.5, 5.25), and (1.5, 3.5)?",
+      "category": "single_doc",
+      "reference_answer": "A1, B1 and C2.",
+      "gold_evidence": [
+        {
+          "filename": "Unit III- DR and KMeans.pdf",
+          "page": 22,
+          "snippet": "Centroids now: \nA1 →  (3, 9.5) \nB1 →  (6.5, 5.25) \nC1 →  (1.5, 3.5)"
+        },
+        {
+          "filename": "Unit III- DR and KMeans.pdf",
+          "page": 22,
+          "snippet": "Cluster 1 → A1, B1, C2"
+        }
+      ],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q022",
+      "question": "In the introductory ML notes, what are student B’s two reduced scores in the four-subject example? In the dimensionality reduction notes, which three original subjects are combined into the Science Performance Score?",
+      "category": "multi_doc",
+      "reference_answer": "Student B has PC1 (Science) = 87 and PC2 (English) = 75. Maths, Physics and Chemistry are combined to form the Science Performance Score.",
+      "gold_evidence": [
+        {
+          "filename": "Sample.pdf",
+          "page": 31,
+          "snippet": "Student  PC1 (Science) PC2 (English) \nA  81 70 \nB  87 75"
+        },
+        {
+          "filename": "Unit III- DR and KMeans.pdf",
+          "page": 5,
+          "snippet": "Suppose we have student data: \n• Maths marks \n• Physics marks \n• Chemistry marks \nThese three are highly correlated. \nInstead of using all three, we create: \n“Science Performance Score” \nThis new score is a combination of all three."
+        }
+      ],
+      "split": "test",
+      "status": "approved"
+    },
+    {
+      "id": "q023",
+      "question": "What two limitations do One-Hot Encoding and Bag of Words share, and how do the notes illustrate their lack of semantic meaning?",
+      "category": "single_doc",
+      "reference_answer": "Both can create sparse vectors and fail to capture semantic similarity. One-Hot Encoding cannot recognize the relationship between \"Run\" and \"Jog\"; Bag of Words does not recognize the similarity between \"dog\" and \"puppy\".",
+      "gold_evidence": [
+        {
+          "filename": "UNIT 2.pdf",
+          "page": 5,
+          "snippet": "1. Sparsity: In a real-world vocabulary of 50,000 words, each word \nis a vector of 50,000 elements where 49,999 are zeros. This \nwastes a massive amount of memory. \n2. No Semantic Meaning: In OHE, every word is equidistant from \nevery other word. Mathematically, the dot product between any \ntwo OHE vectors is 0. This means the model cannot tell that \n\"Run\" and \"Jog\" are related."
+        },
+        {
+          "filename": "UNIT 2.pdf",
+          "page": 7,
+          "snippet": "• Loss of Semantic Meaning: It doesn't understand that \"dog\" \nand \"puppy\" are similar. \n• No Word Order: \"The cat bit the dog\" and \"The dog bit the \ncat\" would result in the exact same vector. \n• Sparsity: For large vocabularies, vectors become very long and \nfilled with mostly zeros."
+        }
+      ],
+      "split": "test",
+      "status": "approved"
+    },
+    {
+      "id": "q024",
+      "question": "Why do the introductory ML notes say traditional rule-based programming is insufficient for modern data, and what specific input-format limitation do the NLP notes identify for text?",
+      "category": "multi_doc",
+      "reference_answer": "Traditional programming cannot adequately handle the volume, variety and complexity of modern data. ML can learn patterns instead of requiring every rule to be specified. NLP models need numerical inputs rather than raw words or sentences, so text must be encoded.",
+      "gold_evidence": [
+        {
+          "filename": "Sample.pdf",
+          "page": 6,
+          "snippet": "Machine Learning (ML) has become essential in modern computing because traditional \nprogramming is not sufficient to handle the huge volume, variety, and complexity of today’s \ndata. ML enables systems to automatically learn patterns, make predictions, and improve over \ntime without being explicitly programmed for every rule. \n1. Traditional Programming is Not Enough \nIn classical programming: \n• Humans write rules manually. \n• Computer follows those rules exactly."
+        },
+        {
+          "filename": "UNIT 2.pdf",
+          "page": 1,
+          "snippet": "Machine learning and deep learning algorithms \noperate on numerical values, not words or sentences. Therefore, textual \ninformation must be transformed into numerical form before it can be \nprocessed. This transformation process is known as text encoding or \ntext representation."
+        }
+      ],
+      "split": "test",
+      "status": "approved"
+    },
+    {
+      "id": "q025",
+      "question": "In the introductory notes’ email classification example, what labels are used for the training emails, and according to the text encoding notes what must happen to the text before it can be processed by ML models?",
+      "category": "multi_doc",
+      "reference_answer": "Training emails are labelled Spam or Not Spam. Text must be converted into numerical form (e.g. vectors or matrices) before ML processing.",
+      "gold_evidence": [
+        {
+          "filename": "Sample.pdf",
+          "page": 3,
+          "snippet": "• Experience (E): Training Data of Labelled Emails \nThe machine is given thousands of emails, each already labelled as: \n• “Spam” \n• “Not Spam”"
+        },
+        {
+          "filename": "UNIT 2.pdf",
+          "page": 1,
+          "snippet": "Machine learning and deep learning algorithms \noperate on numerical values, not words or sentences. Therefore, textual \ninformation must be transformed into numerical form before it can be \nprocessed. This transformation process is known as text encoding or \ntext representation."
+        },
+        {
+          "filename": "UNIT 2.pdf",
+          "page": 1,
+          "snippet": "2. Mathematical models require vectors or matrices as input."
+        }
+      ],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q026",
+      "question": "According to the introductory ML notes, what do rows and columns represent in the dataset matrix? In the dimensionality reduction notes’ filter-method example, which three features are removed before modelling?",
+      "category": "multi_doc",
+      "reference_answer": "Rows represent samples and columns represent features. Favorite color, distance from college and parent income are removed.",
+      "gold_evidence": [
+        {
+          "filename": "Sample.pdf",
+          "page": 36,
+          "snippet": "DATASET (MATRIX) \nX = | x11 x12 x13 | \n       | x21 x22 x23 |  → Rows = samples \n       | x31 x32 x33 |  → Columns = features"
+        },
+        {
+          "filename": "Unit III- DR and KMeans.pdf",
+          "page": 3,
+          "snippet": "Feature Correlation with Result \nStudy hours 0.82 \nAttendance 0.75 \nInternal marks 0.88 \nParent income 0.10 \nDistance 0.05 \nFavorite color 0.00 \nNow we remove: \n• Favorite color \n• Distance \n• Parent income"
+        }
+      ],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q028",
+      "question": "What kind of variables does Logistic Regression predict according to the classification notes, and which model is named in the wrapper-method steps for evaluating feature subsets?",
+      "category": "multi_doc",
+      "reference_answer": "Logistic Regression predicts categorical variables. Logistic Regression is also the example model in the wrapper method, which trains on subsets and measures accuracy.",
+      "gold_evidence": [
+        {
+          "filename": "Sample.pdf",
+          "page": 26,
+          "snippet": "Logistic Regression is used to solve the classification problems in machine learni ng. They are \nsimilar to linear regression but used to predict the categorical variables. It can predict the output \nin either Yes or No, 0 or 1, True or False, etc. However, rather than giving the exact values, it \nprovides the probabilistic values between 0 & 1."
+        },
+        {
+          "filename": "Unit III- DR and KMeans.pdf",
+          "page": 4,
+          "snippet": "Step 1: Choose model (e.g., Logistic Regression) \nStep 2: Train model with subset of features \nStep 3: Measure accuracy \nStep 4: Repeat for different subsets \nStep 5: Select best-performing subset"
+        }
+      ],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q030",
+      "question": "What are the core operating principles of quantum annealing algorithms in solving complex combinatorial optimization problems?",
+      "category": "unanswerable",
+      "reference_answer": "",
+      "gold_evidence": [],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q031",
+      "question": "How do recurrent neural networks handle vanishing gradients during the backpropagation through time process?",
+      "category": "unanswerable",
+      "reference_answer": "",
+      "gold_evidence": [],
+      "split": "test",
+      "status": "approved"
+    },
+    {
+      "id": "q032",
+      "question": "What numerical epsilon and MinPts values are used in a worked DBSCAN example in these notes?",
+      "category": "unanswerable",
+      "reference_answer": "",
+      "gold_evidence": [],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q033",
+      "question": "What numerical learning rate and beta coefficients are recommended for the Adam optimizer in these notes?",
+      "category": "unanswerable",
+      "reference_answer": "",
+      "gold_evidence": [],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q034",
+      "question": "What value of the SVM regularization parameter C was selected by cross-validation in the example in these notes?",
+      "category": "unanswerable",
+      "reference_answer": "",
+      "gold_evidence": [],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q035",
+      "question": "What physiological mechanisms cause human muscles to experience fatigue during prolonged endurance exercise?",
+      "category": "unanswerable",
+      "reference_answer": "",
+      "gold_evidence": [],
+      "split": "test",
+      "status": "approved"
+    },
+    {
+      "id": "q036",
+      "question": "How does this learning model work?",
+      "category": "ambiguous",
+      "reference_answer": "Which learning model are you referring to?",
+      "gold_evidence": [],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q037",
+      "question": "What is the main problem with it?",
+      "category": "ambiguous",
+      "reference_answer": "Which technique or model do you mean?",
+      "gold_evidence": [],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q038",
+      "question": "Why is it needed?",
+      "category": "ambiguous",
+      "reference_answer": "What concept or technique are you asking about?",
+      "gold_evidence": [],
+      "split": "dev",
+      "status": "approved"
+    },
+    {
+      "id": "q039",
+      "question": "How does this feature selection work?",
+      "category": "ambiguous",
+      "reference_answer": "Which feature selection method do you mean: filter, wrapper, embedded, or another method?",
+      "gold_evidence": [],
+      "split": "test",
+      "status": "approved"
+    },
+    {
+      "id": "q040",
+      "question": "What are its advantages?",
+      "category": "ambiguous",
+      "reference_answer": "Which technique or model are you asking about the advantages of?",
+      "gold_evidence": [],
+      "split": "test",
+      "status": "approved"
+    },
+    {
+      "id": "q041",
+      "question": "How is it defined?",
+      "category": "ambiguous",
+      "reference_answer": "Which term or concept would you like me to define?",
+      "gold_evidence": [],
+      "split": "dev",
+      "status": "approved"
+    }
+  ]
+}
