@@ -13,12 +13,13 @@ from typing import Callable, Iterable
 
 import numpy as np
 
-# Matches [file.pdf, p.3], (file.pdf, page 3), [file.pdf, p. 3-4] (first page is checked).
-_CITATION = re.compile(
-    r"[\[(]\s*([^\[\]()]+?)\s*,\s*(?:p(?:ages?|g)?\.?\s*)(\d+)(?:\s*[-\u2013]\s*\d+)?\s*[\])]",
-    re.IGNORECASE,
-)
+# Matches bracketed/parenthesized blocks containing one or more .pdf citations.
+_CITATION_BLOCK = re.compile(r"[\[(]([^\[\]()]*?\.pdf[^\[\]()]*?)[\])]", re.IGNORECASE)
+_FILE_SPAN = re.compile(r"([^,;()\[\]]+?\.pdf)\b", re.IGNORECASE)
+_PAGE_PREFIX = re.compile(r"^\s*,?\s*(?:pp?|pages?|pg)\.?\s*\d+", re.IGNORECASE)
+_PAGE_TOKEN = re.compile(r"(\d+)\s*[-\u2013]\s*(\d+)|(\d+)")
 _SENT_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
+_MAX_PAGE_RANGE = 50
 
 DEFAULT_THRESHOLD = 0.40  # pre-declared; do not tune on dev results
 
@@ -27,24 +28,69 @@ def _norm_name(name: str) -> str:
     return os.path.basename(name.strip().replace("\\", "/")).lower()
 
 
+def _parse_citation_block(inner: str) -> list[tuple[str, int]]:
+    """Extract (filename, page) pairs from a single bracketed/parenthesized citation block."""
+    file_matches = list(_FILE_SPAN.finditer(inner))
+    if not file_matches:
+        return []
+
+    pairs: list[tuple[str, int]] = []
+    for idx, match in enumerate(file_matches):
+        filename = match.group(1).strip()
+        tail_start = match.end()
+        tail_end = file_matches[idx + 1].start() if idx + 1 < len(file_matches) else len(inner)
+        tail = inner[tail_start:tail_end]
+        if not _PAGE_PREFIX.match(tail):
+            continue
+        for tok in _PAGE_TOKEN.finditer(tail):
+            if tok.group(1) is not None and tok.group(2) is not None:
+                start_p, end_p = int(tok.group(1)), int(tok.group(2))
+                if end_p >= start_p and (end_p - start_p) < _MAX_PAGE_RANGE:
+                    pairs.extend((filename, p) for p in range(start_p, end_p + 1))
+                else:
+                    pairs.append((filename, start_p))
+            elif tok.group(3) is not None:
+                pairs.append((filename, int(tok.group(3))))
+    return pairs
+
+
+def _extract_citations(answer: str) -> list[tuple[str, int]]:
+    cites: list[tuple[str, int]] = []
+    for block in _CITATION_BLOCK.finditer(answer or ""):
+        cites.extend(_parse_citation_block(block.group(1)))
+    return cites
+
+
 def verify_citations(answer: str, allowed_pairs: Iterable[tuple[str, int]]) -> dict:
     """Check that every cited (filename, page) exists among the chunks used.
 
     Returns {"total", "valid", "invalid": [(file, page)], "has_citations"}.
     """
     allowed = {(_norm_name(f), int(p)) for f, p in allowed_pairs}
-    cites = [(f.strip(), int(p)) for f, p in _CITATION.findall(answer or "")]
-    invalid = [(f, p) for f, p in cites if (_norm_name(f), p) not in allowed]
+    cites = _extract_citations(answer)
+    valid_count = 0
+    seen_invalid: set[tuple[str, int]] = set()
+    invalid: list[tuple[str, int]] = []
+    for f, p in cites:
+        key = (_norm_name(f), p)
+        if key in allowed:
+            valid_count += 1
+        elif key not in seen_invalid:
+            seen_invalid.add(key)
+            invalid.append((f, p))
     return {
         "total": len(cites),
-        "valid": len(cites) - len(invalid),
+        "valid": valid_count,
         "invalid": invalid,
         "has_citations": bool(cites),
     }
 
 
 def _sentences(answer: str) -> list[str]:
-    text = _CITATION.sub("", answer or "")
+    text = _CITATION_BLOCK.sub(
+        lambda m: "" if _parse_citation_block(m.group(1)) else m.group(0),
+        answer or "",
+    )
     sents = (s.strip(" \t\u2022*-\u2013\u2014#>`") for s in _SENT_SPLIT.split(text))
     return [s for s in sents if len(s.split()) >= 4]
 

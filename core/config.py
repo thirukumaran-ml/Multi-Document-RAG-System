@@ -76,4 +76,9 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     """Return a cached Settings instance."""
-    return Settings()
+    settings = Settings()
+    if settings.public_demo_mode:
+        settings = settings.model_copy(
+            update={"guardrails_enabled": True, "query_log_enabled": False}
+        )
+    return settings

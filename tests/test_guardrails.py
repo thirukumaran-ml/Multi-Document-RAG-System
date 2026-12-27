@@ -99,8 +99,30 @@ def test_invalid_citation_detected_and_case_insensitive_names():
 
 def test_no_citations_and_page_ranges():
     assert verify_citations("No sources here.", ALLOWED)["has_citations"] is False
-    assert verify_citations("See [Sample.pdf, pp.3-4].", ALLOWED)["total"] == 0  # 'pp.' not supported
+    out_pp = verify_citations("See [Sample.pdf, pp.3-4].", [("Sample.pdf", 3), ("Sample.pdf", 4)])
+    assert out_pp == {"total": 2, "valid": 2, "invalid": [], "has_citations": True}
     assert verify_citations("See [Sample.pdf, p.3-4].", ALLOWED)["valid"] == 1
+
+
+def test_multipage_and_multidoc_citations():
+    allowed = [("file.pdf", 1), ("file.pdf", 2), ("file.pdf", 3), ("a.pdf", 1), ("b.pdf", 2)]
+    ans = (
+        "Point A [file.pdf, p.1, p.2]. "
+        "Point B [file.pdf, p.1-3]. "
+        "Point C [file.pdf, pp.1-3]. "
+        "Point D [file.pdf, p.1, file.pdf p.2]. "
+        "Point E [a.pdf, p.1; b.pdf, p.2]."
+    )
+    out = verify_citations(ans, allowed)
+    assert out == {"total": 12, "valid": 12, "invalid": [], "has_citations": True}
+
+
+def test_repeated_invalid_citations_are_deduplicated():
+    ans = "First [Other.pdf, p.1]. Second [other.pdf, p. 1]. Third [Sample.pdf, p.99]."
+    out = verify_citations(ans, ALLOWED)
+    assert out["total"] == 3
+    assert out["valid"] == 0
+    assert out["invalid"] == [("Other.pdf", 1), ("Sample.pdf", 99)]
 
 
 # ---------------------------------------------------------------- groundedness

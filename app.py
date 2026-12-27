@@ -1,6 +1,9 @@
+import inspect
 import os
+import re
 import tempfile
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 
 import streamlit as st
@@ -42,6 +45,7 @@ from ui_theme import (
     render_footer,
     render_header,
     render_nav,
+    render_query_allowance,
     section_label,
 )
 
@@ -52,9 +56,11 @@ STANDARD = "Standard RAG"
 AGENTIC = "Agentic RAG"
 DEMO_DOCS_DIR = Path(__file__).resolve().parent / "demo_docs"
 MAX_DEMO_FILES = 3
-MAX_DEMO_FILE_BYTES = 5 * 1024 * 1024
+MAX_DEMO_FILE_MB = 5
+MAX_DEMO_FILE_BYTES = MAX_DEMO_FILE_MB * 1024 * 1024
 MAX_DEMO_TOTAL_PAGES = 50
 MAX_DEMO_QUERIES = 10
+_SUPPORTS_MAX_UPLOAD_SIZE = "max_upload_size" in inspect.signature(st.file_uploader).parameters
 RETRIEVAL_LABELS = {
     "vector": "Vector (FAISS)",
     "bm25": "BM25",
@@ -191,6 +197,23 @@ def _render_meta(message: dict) -> None:
         st.caption("  |  ".join(parts))
 
 
+_PROTECTED_SPAN_RE = re.compile(r"(```[\s\S]*?```|`[^`\n]+`|\$\$[\s\S]*?\$\$|\$[^$\n]+\$)")
+_INLINE_CITATION_RE = re.compile(
+    r"[ \t]*[\[(][^\[\]()\n]*?\.pdf\s*,\s*(?:pp?|pages?|pg)\.?\s*\d+[^\[\]()\n]*?[\])]",
+    re.IGNORECASE,
+)
+
+
+def _strip_inline_citations(text: str) -> str:
+    """Remove inline PDF citations from UI-rendered text while preserving code and math."""
+    if not text or ".pdf" not in text.lower():
+        return text
+    parts = _PROTECTED_SPAN_RE.split(text)
+    for i in range(0, len(parts), 2):
+        parts[i] = _INLINE_CITATION_RE.sub("", parts[i])
+    return "".join(parts)
+
+
 def _render_assistant_message(message: dict) -> None:
     content = message["content"]
     if message.get("error"):
@@ -198,7 +221,7 @@ def _render_assistant_message(message: dict) -> None:
     elif content.startswith("\u26a0"):
         st.warning(content)
     else:
-        st.markdown(content)
+        st.markdown(_strip_inline_citations(content))
     _render_meta(message)
     _render_guardrails(message.get("guardrails"))
     _render_sources(message)
@@ -261,7 +284,7 @@ def _record_session_metric(result, mode: str, llm_model: str | None) -> None:
             "input_tokens": getattr(result, "input_tokens", None),
             "output_tokens": getattr(result, "output_tokens", None),
             "token_usage_complete": getattr(result, "token_usage_complete", None),
-            "guardrails": g,
+            "guardrails": {k: g[k] for k in ("support_score", "low_support") if k in g},
         }
     )
 
@@ -269,21 +292,20 @@ def _record_session_metric(result, mode: str, llm_model: str | None) -> None:
 def _ingest_pdfs(pdf_paths: list[str], filenames: list[str], active_settings) -> bool:
     """Process PDFs into a session RAGPipeline and reset chat/agent state on success."""
     try:
-        reranker = get_cached_reranker() if active_settings.retrieval_mode == "hybrid_rerank" else None
-        rag = RAGPipeline(
-            embedding_model=get_cached_embedding_model(),
-            settings=active_settings,
-            reranker=reranker,
-        )
-        rag.process_pdfs(pdf_paths, filenames=filenames)
-
-        if active_settings.public_demo_mode:
-            for artifact in (active_settings.faiss_index_path, active_settings.chunks_path):
-                if os.path.exists(artifact):
-                    try:
-                        os.remove(artifact)
-                    except OSError:
-                        pass
+        # Public stores exist only during ingestion; session pipelines keep the in-memory index.
+        storage = tempfile.TemporaryDirectory(prefix="rag_demo_") if active_settings.public_demo_mode else nullcontext(None)
+        with storage as directory:
+            pipeline_settings = (
+                active_settings.model_copy(update={"vectorstore_dir": directory})
+                if directory is not None else active_settings
+            )
+            reranker = get_cached_reranker() if pipeline_settings.retrieval_mode == "hybrid_rerank" else None
+            rag = RAGPipeline(
+                embedding_model=get_cached_embedding_model(),
+                settings=pipeline_settings,
+                reranker=reranker,
+            )
+            rag.process_pdfs(pdf_paths, filenames=filenames)
 
         st.session_state.rag = rag
         st.session_state.doc_names = sorted({c.filename for c in (rag.chunks or [])})
@@ -325,15 +347,7 @@ if settings.public_demo_mode:
         st.session_state.demo_queries_used = 0
     if "session_query_records" not in st.session_state:
         st.session_state.session_query_records = []
-    if "session_vectorstore_dir" not in st.session_state:
-        st.session_state.session_vectorstore_dir = tempfile.mkdtemp(prefix="rag_demo_")
-    active_settings = settings.model_copy(
-        update={
-            "guardrails_enabled": True,
-            "query_log_enabled": False,
-            "vectorstore_dir": st.session_state.session_vectorstore_dir,
-        }
-    )
+    active_settings = settings
 else:
     active_settings = settings
 
@@ -344,6 +358,10 @@ else:
 with st.sidebar:
 
     render_nav()
+
+    if active_settings.public_demo_mode:
+        remaining_queries = max(0, MAX_DEMO_QUERIES - st.session_state.demo_queries_used)
+        render_query_allowance(remaining_queries, MAX_DEMO_QUERIES)
 
     # ---- Documents ----
     section_label("Documents")
@@ -363,11 +381,17 @@ with st.sidebar:
                 ):
                     st.success("Sample documents loaded.")
 
+    uploader_kwargs = (
+        {"max_upload_size": MAX_DEMO_FILE_MB}
+        if active_settings.public_demo_mode and _SUPPORTS_MAX_UPLOAD_SIZE
+        else {}
+    )
     uploaded_files = st.file_uploader(
         "Upload PDF files",
         type=["pdf"],
         accept_multiple_files=True,
         label_visibility="collapsed",
+        **uploader_kwargs,
     )
 
     if active_settings.public_demo_mode:
@@ -402,42 +426,41 @@ with st.sidebar:
         if limit_error:
             st.error(limit_error)
         else:
-            pdf_paths = []
-            filenames = []
-
-            for uploaded_file in uploaded_files:
-                with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp_file:
-                    tmp_file.write(uploaded_file.read())
-                    pdf_paths.append(tmp_file.name)
-                    filenames.append(uploaded_file.name)
-
             try:
-                page_limit_exceeded = False
-                if active_settings.public_demo_mode:
-                    total_pages = 0
-                    for path in pdf_paths:
-                        try:
-                            total_pages += len(PdfReader(path).pages)
-                        except Exception:
-                            pass
-                    if total_pages > MAX_DEMO_TOTAL_PAGES:
-                        st.error(
-                            f"Uploaded PDFs contain {total_pages} pages, exceeding the "
-                            f"{MAX_DEMO_TOTAL_PAGES}-page public demo limit."
-                        )
-                        page_limit_exceeded = True
-
-                if not page_limit_exceeded:
-                    with st.spinner("Processing documents..."):
-                        if _ingest_pdfs(pdf_paths, filenames, active_settings):
-                            st.success("Documents processed successfully.")
-            finally:
-                for path in pdf_paths:
-                    if os.path.exists(path):
-                        try:
-                            os.remove(path)
-                        except OSError:
-                            pass
+                # A context manager removes copied uploads even when validation or ingestion fails.
+                with tempfile.TemporaryDirectory(prefix="rag_upload_") as upload_dir:
+                    pdf_paths, filenames = [], []
+                    for i, uploaded_file in enumerate(uploaded_files):
+                        path = Path(upload_dir) / f"{i}.pdf"
+                        path.write_bytes(uploaded_file.getvalue())
+                        pdf_paths.append(str(path))
+                        filenames.append(uploaded_file.name)
+                    valid_upload = True
+                    if active_settings.public_demo_mode:
+                        total_pages = 0
+                        for path in pdf_paths:
+                            try:
+                                reader = PdfReader(path)
+                                if reader.is_encrypted:
+                                    raise ValueError("Encrypted PDF")
+                                pages = len(reader.pages)
+                                if pages < 1:
+                                    raise ValueError("Empty PDF")
+                                total_pages += pages
+                            except Exception:
+                                st.error("A PDF is unreadable, encrypted or empty. Please upload a valid PDF.")
+                                valid_upload = False
+                                break
+                            if total_pages > MAX_DEMO_TOTAL_PAGES:
+                                st.error(f"Public demo allows at most {MAX_DEMO_TOTAL_PAGES} pages total.")
+                                valid_upload = False
+                                break
+                    if valid_upload:
+                        with st.spinner("Processing documents..."):
+                            if _ingest_pdfs(pdf_paths, filenames, active_settings):
+                                st.success("Documents processed successfully.")
+            except OSError:
+                st.error("Unable to handle the temporary PDF files. Please try again.")
 
     if not active_settings.public_demo_mode:
         if os.path.exists(active_settings.faiss_index_path):
@@ -516,9 +539,6 @@ with st.sidebar:
     kv_row("Retrieval", _retrieval_label(active_retrieval))
     kv_row("Embedding model", active_settings.embedding_model.split("/")[-1])
     kv_row("Gemini model", getattr(active_settings, "llm_model", None) or "Gemini")
-    if active_settings.public_demo_mode:
-        remaining_queries = max(0, MAX_DEMO_QUERIES - st.session_state.demo_queries_used)
-        kv_row("Demo queries left", f"{remaining_queries} / {MAX_DEMO_QUERIES}")
 
 # ==========================================
 # HEADER

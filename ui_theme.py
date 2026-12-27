@@ -71,6 +71,27 @@ footer{ visibility: hidden; }
 .kv span:first-child{ color: var(--muted); white-space:nowrap; }
 .kv span:last-child{ color: var(--text); text-align:right; overflow-wrap:anywhere; }
 
+/* Sidebar query allowance */
+.quota-card{
+  border:1px solid var(--border); border-radius:12px; padding:.7rem .85rem; margin:.75rem 0 .35rem;
+  background: linear-gradient(145deg, rgba(20,20,29,.82) 0%, rgba(36,36,61,.45) 100%);
+}
+.quota-head{
+  display:flex; justify-content:space-between; align-items:baseline; gap:.5rem; margin-bottom:.45rem;
+}
+.quota-label{ font-size:.76rem; font-weight:600; color: var(--muted); text-transform:uppercase; letter-spacing:.06em; }
+.quota-val{ font-size:.86rem; font-weight:650; color: var(--text); }
+.quota-track{
+  width:100%; height:6px; border-radius:999px; background: rgba(166,154,203,.16); overflow:hidden;
+}
+.quota-fill{
+  height:100%; border-radius:999px;
+  background: linear-gradient(90deg, #8B74BD 0%, #A69ACB 100%);
+  transition: width .2s ease;
+}
+.quota-fill.low{ background: linear-gradient(90deg, #D97706 0%, #FBBF24 100%); }
+.quota-fill.empty{ background: var(--danger); }
+
 /* Header */
 .app-header{
   display:flex; justify-content:space-between; align-items:flex-start; gap:1rem 1.5rem; flex-wrap:wrap;
@@ -249,6 +270,24 @@ def render_nav() -> None:
     section_label("Navigation")
     st.page_link("app.py", label="Chat", **icon("chat"))
     st.page_link("pages/1_Monitoring.py", label="Monitoring", **icon("monitoring"))
+
+
+def render_query_allowance(remaining: int, total: int) -> None:
+    """Render a compact public-demo query allowance card with a themed progress bar."""
+    safe_total = max(1, int(total))
+    safe_rem = max(0, min(int(remaining), safe_total))
+    pct = round((safe_rem / safe_total) * 100)
+    tone = " empty" if safe_rem == 0 else (" low" if safe_rem <= 2 else "")
+    st.markdown(
+        '<div class="quota-card">'
+        '<div class="quota-head">'
+        '<span class="quota-label">Demo queries left</span>'
+        f'<span class="quota-val">{safe_rem} / {safe_total}</span>'
+        '</div>'
+        f'<div class="quota-track"><div class="quota-fill{tone}" style="width:{pct}%;"></div></div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
 
 
 def section_label(text: str) -> None:
